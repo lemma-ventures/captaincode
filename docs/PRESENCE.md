@@ -407,9 +407,16 @@ An accepted signed prompt is also written to `~/.captaincode/queue/pending/`,
 so it survives a brain restart. The folder's TUI gets it as before. When no
 TUI for that folder has asked for prompts in the last 20 seconds and a minute
 has passed, the brain runs the prompt itself as a typed turn in that folder,
-with the same approval; its output is a run log like any other. `captain
-queue` lists pending and recent entries, `captain queue show ID` prints one,
-and `captain queue drop ID` removes a pending one before it runs. The
+with the same approval; its output is a run log like any other. A run that
+fails before doing any work (a dead CLI login, a provider that is down, or a
+worker that fails within seconds with no answer) keeps the prompt pending
+with a `failures` count and its `last_error`, and the brain tries it again
+after a backoff (2 minutes, then 4), under the same approval: a retry needs
+no new signature and never outlives the grant. After three such failures, or
+once the grant has expired, the prompt moves to `queue/failed/`, not to
+`done/`. `captain queue` lists pending (with their failed tries), failed and
+recent entries, `captain queue show ID` prints one, and `captain queue drop
+ID` removes a pending one before it runs. The
 Gouvernail link will write to the same queue. A folder's decision records go
 first: its other pending prompts wait while one is pending, and a record may
 run while the folder's `/repeat` loop waits for it between rounds.

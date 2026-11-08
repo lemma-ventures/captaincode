@@ -82,7 +82,7 @@ func linkPromptSingleTurn(text string) bool {
 }
 
 func sqPrompt(promptID string) (sqEntry, bool) {
-	for _, state := range []string{"pending", "done"} {
+	for _, state := range []string{"pending", "done", "failed"} {
 		for _, entry := range sqList(state) {
 			if entry.PromptID == promptID {
 				return entry, true

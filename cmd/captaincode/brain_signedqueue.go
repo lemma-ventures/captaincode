@@ -8,9 +8,14 @@ package main
 // a typed turn in that folder: no Galaxy, no open TUI needed; its output is a
 // run log like any other. The Gouvernail link will write to the same queue.
 //
-//	captain queue                list pending and recent entries
+//	captain queue                list pending, failed and recent entries
 //	captain queue show ID        one entry
 //	captain queue drop ID        remove a pending entry; it is not run
+//
+// A run that fails before doing any work (a dead login, a provider down, a
+// worker that fails within seconds with no answer) leaves its prompt
+// pending with the failure, and the brain tries it again after a backoff;
+// after sqMaxAttempts it moves to failed, not done (sqRetryLater).
 
 import (
 	"bytes"
@@ -19,6 +24,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,10 +47,16 @@ type sqEntry struct {
 	Text     string                       `json:"text"`
 	At       time.Time                    `json:"at"`
 	Hold     bool                         `json:"hold,omitempty"`
-	Done     string                       `json:"done,omitempty"` // tui, headless, dropped, expired
+	Done     string                       `json:"done,omitempty"` // tui, headless, dropped, expired, failed
 	DoneAt   time.Time                    `json:"done_at,omitempty"`
 	Result   string                       `json:"result,omitempty"`
 	Summary  *captaincode.LinkTurnSummary `json:"summary,omitempty"`
+	// Failures counts the runs that failed before doing any work;
+	// LastError is the latest one's error, RetryAt when the next try may
+	// start.
+	Failures  int       `json:"failures,omitempty"`
+	LastError string    `json:"last_error,omitempty"`
+	RetryAt   time.Time `json:"retry_at,omitempty"`
 }
 
 var (
@@ -53,7 +65,15 @@ var (
 	// sqTUIWindow: a TUI that polled its inbox this recently is open.
 	sqTUIWindow = 20 * time.Second
 	sqTick      = 5 * time.Second
+	// sqRetryAfter: the wait before the next try of a prompt whose run
+	// failed before doing any work, times the failures so far.
+	sqRetryAfter = 2 * time.Minute
+	// sqQuickFail: a failed run shorter than this did no work.
+	sqQuickFail = 10 * time.Second
 )
+
+// sqMaxAttempts: the runs a signed prompt gets before it is failed.
+const sqMaxAttempts = 3
 
 func sqRoot() string {
 	home, _ := os.UserHomeDir()
@@ -122,8 +142,31 @@ func sqFinish(id, how, result string) {
 	}
 }
 
+// sqFail moves a pending entry to failed: it never ran, and done would hide
+// that (2026-11-07: a prompt lost to a dead login sat in done as if run).
+func sqFail(e sqEntry, reason string) {
+	e.Done, e.DoneAt, e.Result, e.RetryAt = "failed", time.Now(), "failed: "+reason, time.Time{}
+	if summary, ok := linkSummaryForQueueEntry(e); ok { // a hub prompt's browser stops waiting
+		e.Summary = &summary
+	}
+	if sqWrite("failed", e) == nil {
+		_ = os.Remove(filepath.Join(sqRoot(), "pending", e.ID+".json"))
+	}
+}
+
+// sqGrantValid: the approval a queued prompt carries still stands, for
+// this folder and this exact text. A retry is only ever under the
+// original approval, never a longer one.
+func sqGrantValid(e sqEntry) (pres.Grant, bool) {
+	g, err := pres.DefaultStore().Grant(e.Grant)
+	return g, err == nil && g.Dir == e.Dir && g.TextSHA256 == pres.HashText(e.Text)
+}
+
+const sqExpiredReason = "its approval ended before it could be tried again"
+
 // loadSignedQueue puts the pending signed prompts back into the inbox after a
-// restart; one whose approval ended is finished as expired.
+// restart; one whose approval ended is finished as expired, or failed when
+// it had already failed to run.
 func (b *brain) loadSignedQueue() {
 	b.inbox.mu.Lock()
 	defer b.inbox.mu.Unlock()
@@ -131,8 +174,13 @@ func (b *brain) loadSignedQueue() {
 		b.inbox.items = map[string][]inboxItem{}
 	}
 	for _, e := range sqList("pending") {
-		g, err := pres.DefaultStore().Grant(e.Grant)
-		if err != nil || g.Dir != e.Dir || g.TextSHA256 != pres.HashText(e.Text) {
+		g, ok := sqGrantValid(e)
+		if !ok && e.Failures > 0 {
+			e.LastError = sqExpiredReason + " (last error: " + e.LastError + ")"
+			sqFail(e, sqExpiredReason)
+			continue
+		}
+		if !ok {
 			sqFinish(e.ID, "expired", "its approval ended before it ran")
 			continue
 		}
@@ -171,6 +219,46 @@ func (ib *inbox) sqClaim(dir, id string) (inboxItem, bool) {
 		}
 	}
 	return inboxItem{}, false
+}
+
+// sqRequeue puts a claimed item back for a later try: in the inbox (a TUI
+// that opens meanwhile takes it), out of handed (a typed turn with the
+// same text must not inherit the approval).
+func (ib *inbox) sqRequeue(dir string, it inboxItem) {
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
+	ib.unhandLocked(dir, it.ID)
+	for _, x := range ib.items[dir] {
+		if x.ID == it.ID {
+			return
+		}
+	}
+	if ib.items == nil {
+		ib.items = map[string][]inboxItem{}
+	}
+	ib.items[dir] = append(ib.items[dir], it)
+}
+
+// sqForget drops a failed item from the inbox and from handed.
+func (ib *inbox) sqForget(dir, id string) {
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
+	ib.unhandLocked(dir, id)
+	for i, x := range ib.items[dir] {
+		if x.ID == id {
+			ib.items[dir] = append(ib.items[dir][:i:i], ib.items[dir][i+1:]...)
+			break
+		}
+	}
+}
+
+func (ib *inbox) unhandLocked(dir, id string) {
+	for i, h := range ib.handed[dir] {
+		if h.ID == id {
+			ib.handed[dir] = append(ib.handed[dir][:i:i], ib.handed[dir][i+1:]...)
+			return
+		}
+	}
 }
 
 // signedQueueLoop runs the signed prompts no TUI took.
@@ -253,8 +341,17 @@ func (b *brain) signedQueueStep() {
 		return false
 	}
 	for _, e := range pending {
-		if e.Hold || time.Since(e.At) < sqHeadlessAfter || b.inbox.sqTUIOpen(e.Dir) {
+		if e.Hold || time.Since(e.At) < sqHeadlessAfter || time.Now().Before(e.RetryAt) || b.inbox.sqTUIOpen(e.Dir) {
 			continue
+		}
+		if e.Failures > 0 {
+			if _, ok := sqGrantValid(e); !ok {
+				e.LastError = sqExpiredReason + " (last error: " + e.LastError + ")"
+				sqFail(e, sqExpiredReason)
+				b.inbox.sqForget(e.Dir, e.ID)
+				fmt.Printf("captain brain: queue - %s failed: %s\n", e.ID, sqExpiredReason)
+				continue
+			}
 		}
 		control, record := sqControl(e.Text), isRecordTask(e.Text)
 		if !control && !record && behindRecord(e.Dir) {
@@ -307,6 +404,7 @@ func (b *brain) runSignedQueued(e sqEntry, it inboxItem) {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set(workspaceHeader, e.Dir)
 	rec := &captureWriter{}
+	started := time.Now()
 	if b.signedQueueRunFn != nil { // test seam
 		b.signedQueueRunFn(rec, r)
 	} else {
@@ -316,6 +414,10 @@ func (b *brain) runSignedQueued(e sqEntry, it inboxItem) {
 	result := promptPeek(text)
 	if errText != "" || rec.status >= 400 {
 		result = "failed: " + promptPeek(errText)
+		if strings.TrimSpace(text) == "" && sqNoWork(errText, time.Since(started)) {
+			b.sqRetryLater(e, it, errText)
+			return
+		}
 	}
 	if errText == "" && rec.status < 400 && strings.TrimSpace(text) != "" {
 		if err := sqThreadAppend(e.Dir, sqTurn{At: time.Now(), User: it.Text, Answer: text}); err != nil {
@@ -324,6 +426,49 @@ func (b *brain) runSignedQueued(e sqEntry, it inboxItem) {
 	}
 	sqFinish(e.ID, "headless", result)
 	fmt.Printf("captain brain: queue - ran %s in %s: %s\n", e.ID, filepath.Base(e.Dir), result)
+}
+
+// sqNoWork: a failed run that did no work, so its prompt is worth another
+// try - a dead or expired login, a provider that is down, or a worker that
+// failed within sqQuickFail. On 2026-11-07 a worker failed in 0s with
+// "Token refresh failed: 401" and its prompt was lost to done.
+func sqNoWork(errText string, took time.Duration) bool {
+	m := strings.ToLower(errText)
+	if captaincode.FailCause(errText) == captaincode.CauseCredential ||
+		strings.Contains(m, "token refresh failed") ||
+		strings.Contains(m, strings.ToLower(captaincode.ErrProviderDown.Error())) {
+		return true
+	}
+	return took < sqQuickFail
+}
+
+// sqRetryLater keeps a prompt whose run did no work pending, with the
+// failure, for another try after a backoff - routing may pick another leg
+// by then, or the login may be back. The last allowed failure, or an
+// approval that has ended, moves it to failed.
+func (b *brain) sqRetryLater(e sqEntry, it inboxItem, errText string) {
+	e.Failures++
+	e.LastError = promptPeek(errText)
+	g, valid := sqGrantValid(e)
+	switch {
+	case e.Failures >= sqMaxAttempts:
+		sqFail(e, fmt.Sprintf("%d tries failed before doing any work: %s", e.Failures, e.LastError))
+	case !valid:
+		e.LastError = sqExpiredReason + " (last error: " + e.LastError + ")"
+		sqFail(e, sqExpiredReason)
+	default:
+		e.RetryAt = time.Now().Add(sqRetryAfter * time.Duration(e.Failures))
+		if err := sqWrite("pending", e); err != nil {
+			fmt.Printf("captain brain: queue - could not keep %s for a retry: %v\n", e.ID, err)
+		}
+		it.Presence = &g
+		b.inbox.sqRequeue(e.Dir, it)
+		fmt.Printf("captain brain: queue - %s in %s did not start (%s); try %d of %d at %s\n",
+			e.ID, filepath.Base(e.Dir), e.LastError, e.Failures+1, sqMaxAttempts, e.RetryAt.Format("15:04:05"))
+		return
+	}
+	b.inbox.sqForget(e.Dir, e.ID)
+	fmt.Printf("captain brain: queue - %s in %s failed: %s\n", e.ID, filepath.Base(e.Dir), e.LastError)
 }
 
 // A folder with no TUI still has a conversation. Each prompt the brain runs
@@ -414,31 +559,67 @@ func sqThreadAppend(dir string, t sqTurn) error {
 	return os.Rename(tmp, path)
 }
 
+// sqTries says how a prompt's earlier runs failed, or "".
+func sqTries(e sqEntry) string {
+	if e.Failures == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("%d tries failed", e.Failures)
+	if e.Failures == 1 {
+		s = "1 try failed"
+	}
+	return s + ": " + e.LastError
+}
+
+// sqListing is `captain queue`: pending (with any failed tries), failed,
+// and the recent done entries.
+func sqListing(w io.Writer) {
+	pending, failed, done := sqList("pending"), sqList("failed"), sqList("done")
+	fmt.Fprintf(w, "%d pending\n", len(pending))
+	for _, e := range pending {
+		fmt.Fprintf(w, "  %s  %s  %-14s %s\n", e.ID, e.At.Format("Jan 02 15:04"), filepath.Base(e.Dir), promptPeek(e.Text))
+		if t := sqTries(e); t != "" {
+			fmt.Fprintf(w, "      %s; next try %s\n", t, e.RetryAt.Format("Jan 02 15:04"))
+		}
+	}
+	if len(failed) > 10 {
+		failed = failed[len(failed)-10:]
+	}
+	fmt.Fprintf(w, "%d failed\n", len(failed))
+	for _, e := range failed {
+		fmt.Fprintf(w, "  %s  %s  %-14s %s\n", e.ID, e.DoneAt.Format("Jan 02 15:04"), filepath.Base(e.Dir), promptPeek(e.Text))
+		fmt.Fprintf(w, "      %s\n", sqTries(e))
+	}
+	if len(done) > 10 {
+		done = done[len(done)-10:]
+	}
+	fmt.Fprintf(w, "%d recent\n", len(done))
+	for _, e := range done {
+		fmt.Fprintf(w, "  %s  %s  %-14s %-9s %s\n", e.ID, e.DoneAt.Format("Jan 02 15:04"), filepath.Base(e.Dir), e.Done, promptPeek(e.Text))
+	}
+}
+
+// sqShow prints one entry, whatever its state; false when there is none.
+func sqShow(w io.Writer, id string) bool {
+	for _, state := range []string{"pending", "failed", "done"} {
+		if e, ok := sqRead(state, id); ok {
+			raw, _ := json.MarshalIndent(e, "", "  ")
+			fmt.Fprintln(w, string(raw))
+			return true
+		}
+	}
+	return false
+}
+
 // cmdSignedQueue is `captain queue`: the brain's signed-prompt queue on this Mac.
 func cmdSignedQueue(args []string) {
 	switch {
 	case len(args) == 0 || args[0] == "list":
-		pending, done := sqList("pending"), sqList("done")
-		fmt.Printf("%d pending\n", len(pending))
-		for _, e := range pending {
-			fmt.Printf("  %s  %s  %-14s %s\n", e.ID, e.At.Format("Jan 02 15:04"), filepath.Base(e.Dir), promptPeek(e.Text))
-		}
-		if len(done) > 10 {
-			done = done[len(done)-10:]
-		}
-		fmt.Printf("%d recent\n", len(done))
-		for _, e := range done {
-			fmt.Printf("  %s  %s  %-14s %-9s %s\n", e.ID, e.DoneAt.Format("Jan 02 15:04"), filepath.Base(e.Dir), e.Done, promptPeek(e.Text))
-		}
+		sqListing(os.Stdout)
 	case args[0] == "show" && len(args) == 2:
-		for _, state := range []string{"pending", "done"} {
-			if e, ok := sqRead(state, args[1]); ok {
-				raw, _ := json.MarshalIndent(e, "", "  ")
-				fmt.Println(string(raw))
-				return
-			}
+		if !sqShow(os.Stdout, args[1]) {
+			fatal(fmt.Errorf("no queue entry %s", args[1]))
 		}
-		fatal(fmt.Errorf("no queue entry %s", args[1]))
 	case args[0] == "drop" && len(args) == 2:
 		if _, ok := sqRead("pending", args[1]); !ok {
 			fatal(fmt.Errorf("no pending queue entry %s", args[1]))

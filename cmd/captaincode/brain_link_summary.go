@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
@@ -13,7 +14,7 @@ func linkSummaryForQueueEntry(entry sqEntry) (captaincode.LinkTurnSummary, bool)
 	}
 	switch entry.Done {
 	case "headless":
-	case "expired", "dropped":
+	case "expired", "dropped", "failed":
 		if !strings.HasPrefix(entry.Result, "failed:") {
 			entry.Result = "failed: " + entry.Result
 		}
@@ -32,7 +33,8 @@ func (b *brain) linkTurnSummaries() ([]captaincode.LinkTurnSummary, error) {
 	for _, folder := range linked {
 		roots[filepath.Clean(folder.Root)] = true
 	}
-	entries := sqList("done")
+	entries := append(sqList("done"), sqList("failed")...)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].DoneAt.Before(entries[j].DoneAt) })
 	out := make([]captaincode.LinkTurnSummary, 0, len(entries))
 	for i := len(entries) - 1; i >= 0 && len(out) < 64; i-- {
 		entry := entries[i]
