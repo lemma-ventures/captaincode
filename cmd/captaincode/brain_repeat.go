@@ -532,6 +532,53 @@ func (b *brain) repeatStopHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "result": msg})
 }
 
+// repeatThreadStatus is one loop as GET /v1/repeat/status reports it.
+type repeatThreadStatus struct {
+	ID       string    `json:"id"`
+	Dir      string    `json:"dir"`
+	Origin   string    `json:"origin"`
+	Task     string    `json:"task"`
+	Target   int       `json:"target"` // 0 = until stopped
+	Done     int       `json:"done"`
+	Failed   int       `json:"failed"`
+	InFlight bool      `json:"in_flight"`
+	Stopped  bool      `json:"stopped"`
+	Finished bool      `json:"finished"`
+	Started  time.Time `json:"started"`
+}
+
+// repeatStatusHTTP lists the repeat threads, read-only: a status bar or a
+// script can see what loops are running without driving one, which every
+// other /v1/repeat endpoint does (stop stops, ctl answers a control word).
+// GET /v1/repeat/status[?cwd=<dir>][&all=1] - cwd keeps the folder's own
+// threads (those running in it or started from it), all=1 adds finished ones.
+func (b *brain) repeatStatusHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET")
+		return
+	}
+	dir, mine := workspaceFilter(r)
+	all := r.URL.Query().Get("all") == "1"
+	out := []repeatThreadStatus{}
+	b.rmu.Lock()
+	for k, th := range b.repeats { // not repeatState(): a read must not create the table
+		if (th.finished && !all) || (mine && !th.matches(k, dir, "all")) {
+			continue
+		}
+		out = append(out, repeatThreadStatus{ID: k, Dir: th.dir, Origin: th.origin, Task: th.task,
+			Target: th.target, Done: th.done, Failed: th.failed, InFlight: th.inFlight,
+			Stopped: th.stopped, Finished: th.finished, Started: th.started})
+	}
+	b.rmu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Started.Equal(out[j].Started) {
+			return out[i].Started.Before(out[j].Started)
+		}
+		return out[i].ID < out[j].ID
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"threads": out})
+}
+
 // repeatCtlHTTP is a control word typed while a watch streams. The TUI
 // queues the typed turn behind the stream, so the plugin sends the word
 // here the moment it is typed (chat.message fires before the queue); the
