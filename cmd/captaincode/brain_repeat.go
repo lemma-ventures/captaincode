@@ -125,6 +125,7 @@ type repeatThread struct {
 	stopReason string // why the loop ended, when it was not the user
 	finished   bool
 	rounds     []roundRecord
+	carried    []carriedRound // what the next round is told of the earlier ones (brain_repeat_carry.go)
 	// live is the running round's progress so far (the worker's tool
 	// activity and heartbeats), what a watcher shows between two rounds.
 	live      []string
@@ -1143,6 +1144,7 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 		started:   time.Now(),
 		cancel:    cancel,
 	}
+	th.carried = priorRounds(th.dir, task, th.started)
 	b.rmu.Lock()
 	b.repeatState()[th.id] = th
 	b.rmu.Unlock()
@@ -1157,6 +1159,20 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 	fmt.Printf("captain brain: repeat %s started (target=%d) - %s\n", th.id, count, promptPeek(task))
 	go b.runRepeat(ctx, th, iter)
 	return th
+}
+
+// roundTask is the next round's task: the prompt as it is now, what a round
+// is, the repository's latest answered decisions, and what the earlier
+// rounds did. Called under rmu.
+func (th *repeatThread) roundTask(decisionContext string) string {
+	text := th.task + roundContract + decisionContext + th.roundsSoFar()
+	// A round that deferred is not a state the next round may inherit
+	// silently: name it, in the task itself.
+	if n := len(th.rounds); n > 0 && th.rounds[n-1].noop {
+		prev := th.rounds[n-1]
+		text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(prev.text))
+	}
+	return text
 }
 
 func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq) {
@@ -1193,14 +1209,7 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// loop of 2-4 h rounds could only be changed by stopping it).
 		round := iter
 		round.Model = th.model
-		text := th.task + roundContract + decisionContext
-		// A round that deferred is not a state the next round may inherit
-		// silently: name it, in the task itself.
-		if n := len(th.rounds); n > 0 && th.rounds[n-1].noop {
-			prev := th.rounds[n-1]
-			text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(prev.text))
-		}
-		round.Messages = withRoundTask(iter.Messages, text)
+		round.Messages = withRoundTask(iter.Messages, th.roundTask(decisionContext))
 		b.rmu.Unlock()
 		rec := &captureWriter{onStatus: func(s string) {
 			b.rmu.Lock()
@@ -1243,12 +1252,17 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		}
 		task := th.task
 		b.rmu.Unlock()
-		digest := ""
+		digest, final := "", ""
 		if errText == "" {
 			// Outside the lock: it reads history and makes calls.
-			digest = b.roundSummary(iter.ws.Dir, task, full, roundFinal(task, start))
+			final = roundFinal(task, start)
+			digest = b.roundSummary(iter.ws.Dir, task, full, final)
+		}
+		if strings.TrimSpace(final) == "" {
+			final = full
 		}
 		b.rmu.Lock()
+		th.carryRound(th.done, digest, final, errText)
 		noop := errText == "" && roundDeferred(text)
 		th.rounds = append(th.rounds, roundRecord{n: th.done, at: start,
 			dur: time.Since(start), text: text, summary: digest, err: errText, noop: noop})
