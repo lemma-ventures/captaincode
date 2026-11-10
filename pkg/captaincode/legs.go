@@ -2064,8 +2064,30 @@ func RunWorkerStreamHooks(leg Leg, task string, port int, onDelta, onStatus func
 }
 
 // RunWorkerStreamHooks is RunWorkerStreamHooks with the worker running in
-// this workspace - the entry every brain request goes through.
-func (ws Workspace) RunWorkerStreamHooks(leg Leg, task string, port int, onDelta, onStatus func(string)) (result Result, runErr error) {
+// this workspace - the entry every brain request goes through. The worker
+// runs in its own git worktree of the workspace (worker_worktree.go); its
+// changes come back to the workspace when it ends.
+func (ws Workspace) RunWorkerStreamHooks(leg Leg, task string, port int, onDelta, onStatus func(string)) (Result, error) {
+	iso := ws.IsolateRun(leg, task)
+	if iso == nil {
+		return ws.runWorkerStreamHooks(leg, task, port, onDelta, onStatus)
+	}
+	res, err := ws.At(iso.Dir).runWorkerStreamHooks(leg, task+iso.Contract(), port, onDelta, onStatus)
+	return landed(iso, res, err, onDelta)
+}
+
+// landed lands an isolated run and adds what the landing says to its answer.
+func landed(iso *RunIsolation, res Result, err error, onDelta func(string)) (Result, error) {
+	if note := iso.Land(RunPatchDir()); note != "" {
+		if onDelta != nil {
+			onDelta("\n\n" + note)
+		}
+		res.Text += "\n\n" + note
+	}
+	return res, err
+}
+
+func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta, onStatus func(string)) (result Result, runErr error) {
 	if leg == LegLocal || specs[leg].Transport == TransportLocal {
 		return Result{}, fmt.Errorf("local helper cannot run coding tasks")
 	}
@@ -2309,7 +2331,12 @@ func (ws Workspace) RunClaudeFrontierStream(task string, onDelta, onStatus func(
 	if effort == "" {
 		effort = EffortMax
 	}
-	return runClaudeStreamModel(ws.Dir, task, 2*workerTimeout(), 2*workerCeiling(), onDelta, onStatus, true, effort, ws.Steer, ws.ClaudeModel)
+	iso := ws.IsolateRun(LegClaude, task)
+	if iso == nil {
+		return runClaudeStreamModel(ws.Dir, task, 2*workerTimeout(), 2*workerCeiling(), onDelta, onStatus, true, effort, ws.Steer, ws.ClaudeModel)
+	}
+	res, err := runClaudeStreamModel(iso.Dir, task+iso.Contract(), 2*workerTimeout(), 2*workerCeiling(), onDelta, onStatus, true, effort, ws.Steer, ws.ClaudeModel)
+	return landed(iso, res, err, onDelta)
 }
 
 // claudeStreamLine is one newline-delimited JSON event from `claude -p
