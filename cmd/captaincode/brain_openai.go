@@ -1364,6 +1364,11 @@ func (b *brain) onWorkerError(leg captaincode.Leg, err error, result ...captainc
 		res := result[0]
 		ev.TokenUsage, ev.TTFTMs, ev.FirstOutputMs, ev.ToolSchema = res.TokenUsage, res.TTFTMs, res.FirstOutputMs, res.ToolSchema
 		ev.Tokens, ev.CostUSD, ev.Duration = res.Tokens, res.CostUSD, res.DurationMs
+		// A failed run still spent: opencode bills its steps whatever the
+		// outcome (opencode_bill.go), and the record says which kind of $.
+		if res.CostUSD > 0 {
+			ev.CostStatus = captaincode.ResultUsage(leg, res).CostStatus
+		}
 	}
 	b.ledger.Record(ev)
 	// Quota telemetry (M2.3): a rate-limit message carries real quota state.

@@ -1136,7 +1136,7 @@ func (b *brain) chargeRoute(task string) captaincode.CallHook {
 // second call on the first one. Only the call row carries money. Caller
 // holds b.mu.
 func (b *brain) chargeCall(taskID string, leg captaincode.Leg, label string, res captaincode.Result) {
-	b.chargeUnder(taskID, taskID, leg, label, res.DurationMs, captaincode.CallUsage(leg, res.Tokens, res.CostUSD, nil))
+	b.chargeUnder(taskID, taskID, leg, label, res.DurationMs, captaincode.ResultUsage(leg, res))
 }
 
 // chargeUnder writes an attempt row under parent (the task itself for a solo
@@ -2164,6 +2164,9 @@ func (b *brain) nudgeNarration(ws captaincode.Workspace, leg captaincode.Leg, pr
 	res2.FirstOutputMs = res.FirstOutputMs
 	res2.Tokens += res.Tokens
 	res2.CostUSD += res.CostUSD
+	if res2.CostSource == "" {
+		res2.CostSource = res.CostSource
+	}
 	res2.DurationMs += res.DurationMs
 	res2.Nudged = true
 	return res2
@@ -2216,7 +2219,7 @@ func (b *brain) recordRunAt(leg captaincode.Leg, prompt string, res captaincode.
 	// spend is visible for every leg, not just claude (MM37). CallUsage keeps
 	// WHICH of the two this was, so the M1 report can separate a bill from a
 	// price list (ROADMAP M1.2).
-	usage := captaincode.CallUsage(leg, res.Tokens, res.CostUSD, nil)
+	usage := captaincode.ResultUsage(leg, res)
 	if leg == captaincode.LegOpenShell {
 		usage = captaincode.OpenShellUsage(res)
 	}
@@ -2286,7 +2289,12 @@ func (b *brain) recordRunAt(leg captaincode.Leg, prompt string, res captaincode.
 	// result beside it (SCORING.md Phase 2). The director used to grade
 	// every sampled run, its own leg's included.
 	if judges, ok := b.judgeFor(leg, ev, label, res); ok {
-		if a, who, ok := b.gradePanel(judges, ev.TaskID, task, res.Text, b.judgeObjective(ev.TaskID), stocked); ok {
+		a, who, spent, ok := b.gradePanel(judges, ev.TaskID, task, res.Text, b.judgeObjective(ev.TaskID), stocked)
+		// The judges' calls are charged to the task's tree; the event carries
+		// their total beside the worker's cost, so a judge on a priced leg is
+		// visible in the routing record and never folded into the worker's $.
+		ev.JudgeCostUSD, ev.JudgeCostStatus = spent.CostUSD, spent.Status()
+		if ok {
 			ev.Quality, ev.Verdict, grades = a.Quality, a.Verdict, a.Skills
 			ev.Judge, ev.JudgePass = who[0], a.Verdict != "poor"
 			if len(who) > 1 {

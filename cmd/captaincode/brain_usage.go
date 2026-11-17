@@ -19,7 +19,7 @@ import (
 // usageBlock is the OpenAI usage object for a run, with the cost the
 // brain knows under the extension key the AI SDK forwards as metadata.
 func usageBlock(leg captaincode.Leg, res captaincode.Result) map[string]any {
-	u := captaincode.CallUsage(leg, res.Tokens, res.CostUSD, nil)
+	u := captaincode.ResultUsage(leg, res)
 	if leg == captaincode.LegOpenShell {
 		u = captaincode.OpenShellUsage(res)
 	}

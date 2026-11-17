@@ -805,7 +805,7 @@ func (b *brain) runWorkflow(w http.ResponseWriter, req oaiChatReq, prompt string
 			// attempt, recorded with UNKNOWN usage - the runtimes report one
 			// figure for the pair and half of it would be invented. The
 			// line charges the billed amount, as the task budget does.
-			usage := captaincode.BilledUsage(s.ev.Leg, captaincode.Result{Tokens: s.ev.Tokens, CostUSD: s.ev.CostUSD, CostCommitted: s.committed})
+			usage := captaincode.BilledUsage(s.ev.Leg, captaincode.Result{Tokens: s.ev.Tokens, TokenUsage: s.ev.TokenUsage, CostUSD: s.ev.CostUSD, CostCommitted: s.committed})
 			s.ev.CostUSD, s.ev.CostStatus = usage.CostUSD, usage.CostStatus
 			s.ev.TaskID = taskID
 			s.ev.AttemptID = b.chargeMember(taskID, stageID, s.ev.Leg, "worker", s.ev.Duration, usage)

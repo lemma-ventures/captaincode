@@ -156,10 +156,16 @@ type Event struct {
 	JudgePass bool `json:"judge_pass,omitempty"`
 	// Judges is the panel when more than one leg judged the run (two
 	// vendors, neither the worker's); Judge is its first.
-	Judges        []Leg  `json:"judges,omitempty"`
-	Path          string `json:"path,omitempty"`
-	Attempt       int    `json:"attempt,omitempty"`
-	EscalatedFrom Leg    `json:"escalated_from,omitempty"`
+	Judges []Leg `json:"judges,omitempty"`
+	// JudgeCostUSD is what judging this run cost, every judge call summed
+	// (failed calls included), and JudgeCostStatus how well that is known.
+	// It is NOT part of CostUSD, which stays the worker's own bill; the
+	// calls themselves are charge rows labelled "judge" under the task.
+	JudgeCostUSD    float64     `json:"judge_cost_usd,omitempty"`
+	JudgeCostStatus UsageStatus `json:"judge_cost_status,omitempty"`
+	Path            string      `json:"path,omitempty"`
+	Attempt         int         `json:"attempt,omitempty"`
+	EscalatedFrom   Leg         `json:"escalated_from,omitempty"`
 }
 
 // LegStats is the 3-axis scorecard (performance, quality, cost) per leg,

@@ -114,6 +114,12 @@ func TestOpencodeDispatcherPostsABtwNoteToTheBusySession(t *testing.T) {
 			w.Write([]byte(`{"id":"ses_1"}`))
 			return
 		}
+		if r.Method == http.MethodGet {
+			// The run's bill lookup (opencode_bill.go) lists the session;
+			// it is not a post.
+			w.Write([]byte(`[]`))
+			return
+		}
 		var body struct {
 			Parts []struct{ Text string } `json:"parts"`
 		}

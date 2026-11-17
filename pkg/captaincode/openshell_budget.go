@@ -228,13 +228,10 @@ func OpenShellUsage(res Result) Usage {
 // bill is measured; a committed amount with no bill is an estimate, never a
 // measured cost.
 func BilledUsage(leg Leg, res Result) Usage {
-	if res.CostUSD > 0 {
-		return CallUsage(leg, res.Tokens, res.CostUSD, nil)
-	}
-	if res.CostCommitted > 0 {
+	if res.CostUSD == 0 && res.CostCommitted > 0 {
 		return NormalizeUsage(Usage{Total: res.Tokens, CostUSD: res.CostCommitted, CostStatus: UsageEstimated, PriceSource: "shield-committed"})
 	}
-	return CallUsage(leg, res.Tokens, 0, nil)
+	return ResultUsage(leg, res)
 }
 
 // checkCostReport confirms a worker's Shield enforced its share: a report
