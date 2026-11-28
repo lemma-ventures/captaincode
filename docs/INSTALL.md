@@ -47,7 +47,7 @@ the brain. Only a checkout with no `origin/main` falls back to the local `main`.
 A checkout whose `captaincode.sh` predates this default (no `origin_main` in
 the script) built the newer of the local and origin `main`; run
 `./captaincode.sh -rr --branch origin/main` there. After a restart,
-`go version -m ~/.local/bin/captain` names the revision that was built.
+`captain version` (or `go version -m ~/.local/bin/captain`) names the revision that was built.
 
 On macOS, run `-rr` and `restart` in a Terminal on that Mac, not over SSH. A
 brain started from an SSH session cannot read the login keychain, so its

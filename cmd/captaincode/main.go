@@ -42,6 +42,10 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && isVersionWord(os.Args[1]) { // before flag parsing: -v is not a flag
+		cmdVersion()
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "secrets" {
 		cmdSecrets(os.Args[2:])
 		return
