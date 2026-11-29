@@ -57,10 +57,15 @@ func judgePanelSize() int {
 // gradePanel asks every judge at once and combines their grades: the mean
 // quality, the harshest verdict, a pass only when every judge passed. ok is
 // false when no judge answered.
-func (b *brain) gradePanel(judges []captaincode.Leg, taskID, task, output, objective string, skills []captaincode.SkillRef) (captaincode.Assessment, []captaincode.Leg, bool) {
+//
+// spent is what the panel's provider calls cost, failed judges included: the
+// judges are charged to the task's tree call by call (chargeAux), and spent
+// lets the run's event carry the same figure beside the worker's own.
+func (b *brain) gradePanel(judges []captaincode.Leg, taskID, task, output, objective string, skills []captaincode.SkillRef) (_ captaincode.Assessment, _ []captaincode.Leg, spent judgeSpend, _ bool) {
 	type graded struct {
 		judge captaincode.Leg
 		a     captaincode.Assessment
+		spent judgeSpend
 		err   error
 	}
 	res := make([]graded, len(judges))
@@ -69,11 +74,14 @@ func (b *brain) gradePanel(judges []captaincode.Leg, taskID, task, output, objec
 		wg.Add(1)
 		go func(i int, j captaincode.Leg) {
 			defer wg.Done()
-			a, err := b.doJudge(j, taskID, task, output, objective, skills)
-			res[i] = graded{j, a, err}
+			a, s, err := b.doJudge(j, taskID, task, output, objective, skills)
+			res[i] = graded{j, a, s, err}
 		}(i, j)
 	}
 	wg.Wait()
+	for _, g := range res {
+		spent = spent.plus(g.spent)
+	}
 	var out captaincode.Assessment
 	var who []captaincode.Leg
 	sum := 0.0
@@ -97,21 +105,77 @@ func (b *brain) gradePanel(judges []captaincode.Leg, taskID, task, output, objec
 		who = append(who, g.judge)
 	}
 	if len(who) == 0 {
-		return captaincode.Assessment{}, nil, false
+		return captaincode.Assessment{}, nil, spent, false
 	}
 	out.Quality = sum / float64(len(who))
-	return out, who, true
+	return out, who, spent, true
+}
+
+// judgeSpend is what a judge panel's calls cost, and how well that is known:
+// measured only when every call was billed, unknown when nothing was priced.
+type judgeSpend struct {
+	CostUSD  float64
+	Calls    int
+	Measured int
+	Priced   int // calls with a dollar figure, billed or estimated
+}
+
+func (s judgeSpend) plus(o judgeSpend) judgeSpend {
+	return judgeSpend{s.CostUSD + o.CostUSD, s.Calls + o.Calls, s.Measured + o.Measured, s.Priced + o.Priced}
+}
+
+// add folds one call's usage in. A $0 measured call (a subscription judge)
+// is measured, not unpriced.
+func (s judgeSpend) add(u captaincode.Usage) judgeSpend {
+	s.Calls++
+	s.CostUSD += u.CostUSD
+	switch u.CostStatus {
+	case captaincode.UsageMeasured:
+		s.Measured++
+		s.Priced++
+	case captaincode.UsageEstimated:
+		s.Priced++
+	}
+	return s
+}
+
+// Status is the panel's cost status in the event's vocabulary.
+func (s judgeSpend) Status() captaincode.UsageStatus {
+	switch {
+	case s.Calls == 0:
+		return ""
+	case s.Measured == s.Calls:
+		return captaincode.UsageMeasured
+	case s.Priced > 0:
+		return captaincode.UsageEstimated
+	}
+	return captaincode.UsageUnknown
 }
 
 // doJudge asks judge to grade output on the rubric. The judge is never told
 // which leg or model wrote it (Manager.Assess shows only task and output).
-func (b *brain) doJudge(judge captaincode.Leg, taskID, task, output, objective string, skills []captaincode.SkillRef) (captaincode.Assessment, error) {
+// Every call it makes is charged to the task and summed into spent.
+func (b *brain) doJudge(judge captaincode.Leg, taskID, task, output, objective string, skills []captaincode.SkillRef) (captaincode.Assessment, judgeSpend, error) {
+	var spent judgeSpend
 	if b.assessFn != nil {
-		return b.assessFn(task, output, objective)
+		a, err := b.assessFn(task, output, objective)
+		return a, spent, err
 	}
 	mgr := captaincode.Manager{Director: judge, Port: b.mgr.Port, Skills: skills}
-	mgr.CallLabel, mgr.OnCall = "judge", b.chargeAux(taskID)
-	return mgr.Assess(task, output, objective)
+	charge := b.chargeAux(taskID)
+	var mu sync.Mutex
+	mgr.CallLabel, mgr.OnCall = "judge", func(leg captaincode.Leg, label string, res captaincode.Result, err error) {
+		mu.Lock()
+		spent = spent.add(captaincode.ResultUsage(leg, res))
+		mu.Unlock()
+		if charge != nil {
+			charge(leg, label, res, err)
+		}
+	}
+	a, err := mgr.Assess(task, output, objective)
+	mu.Lock()
+	defer mu.Unlock()
+	return a, spent, err
 }
 
 // judgeObjective is the rubric with the repository's test result beside it

@@ -378,8 +378,12 @@ type Result struct {
 	// CostCommitted is Shield's reserved bill when the provider bill is
 	// incomplete, plus a strict-cap director reservation. It is not an invoice.
 	CostCommitted float64
-	DurationMs    int64
-	Streamed      bool // output was already live-printed; don't reprint
+	// CostSource says where CostUSD came from when the transport knows
+	// better than "runtime": CostSourceOpencode is opencode's per-message
+	// bill for the whole run. Empty means the runtime's own report.
+	CostSource string
+	DurationMs int64
+	Streamed   bool // output was already live-printed; don't reprint
 	// Partial marks output salvaged from a run that hit its time cap. Eight
 	// minutes of a paper audit must not evaporate because the ninth was not
 	// allowed (live 2026-07-30: claude and codex both hit the cap on a
@@ -713,7 +717,7 @@ func ModelIDAt(l Leg, effort Effort) string {
 	return string(l)
 }
 
-func (d *OpencodeDispatcher) Run(leg Leg, task string) (Result, error) {
+func (d *OpencodeDispatcher) Run(leg Leg, task string) (res Result, err error) {
 	if leg == LegLocal || specs[leg].Transport == TransportLocal {
 		return Result{}, fmt.Errorf("local helper cannot run coding tasks")
 	}
@@ -1038,6 +1042,11 @@ func (d *OpencodeDispatcher) Run(leg Leg, task string) (Result, error) {
 	// 2026-10-03).
 	run := *d.Client
 	run.Timeout = 0
+	// From here the provider may be billing. The POST answers with the last
+	// assistant message only, so whatever this run returns - an answer, a
+	// stall, a cap, an error - carries the session's own bill: every step's
+	// cost and tokens, its subagents' sessions included (opencode_bill.go).
+	defer func() { d.applyBill(&res, start, err) }()
 	resp, err := run.Do(req)
 	if err != nil {
 		if stopped.Load() {
@@ -2147,7 +2156,10 @@ func (ws Workspace) RunWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		d.OnStatus = onStatus
 		d.Timeout = workerTimeout()
 		d.StallTimeout = workerStallTimeout()
+		spent := res
 		res, err = d.Run(leg, task)
+		// The stalled attempt was billed too: its steps ran on the provider.
+		res = carrySpend(spent, res)
 	}
 	if (errors.Is(err, ErrOpencodeStoreBusy) || localServeUnreachable(err)) && res.Text == "" {
 		// opencode could not save its session (a lock held by another
@@ -2167,7 +2179,9 @@ func (ws Workspace) RunWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		d.Timeout = base
 		d.Ceiling = ceil
 		d.StallTimeout = workerStallTimeout()
+		spent := res
 		res, err = d.Run(leg, task)
+		res = carrySpend(spent, res)
 	}
 	// Fallback: if the event stream never connected, no deltas were forwarded -
 	// emit the whole reply once so the client still gets the answer.
@@ -2178,6 +2192,25 @@ func (ws Workspace) RunWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		err = fmt.Errorf("%s: %w", leg, ErrEmptyOutput)
 	}
 	return res, err
+}
+
+// carrySpend adds what an abandoned attempt spent to the attempt that
+// replaced it, so a self-healing retry does not drop the first try's bill.
+func carrySpend(prev, next Result) Result {
+	if prev.CostUSD == 0 && prev.Tokens == 0 {
+		return next
+	}
+	next.CostUSD += prev.CostUSD
+	if next.CostSource == "" {
+		next.CostSource = prev.CostSource
+	}
+	next.Tokens += prev.Tokens
+	if next.TokenUsage == nil {
+		next.TokenUsage = prev.TokenUsage
+	} else if prev.TokenUsage != nil {
+		next.TokenUsage = MergeTokenUsage(prev.TokenUsage, next.TokenUsage)
+	}
+	return next
 }
 
 // FrontierModel is the claude -p --model for /frontier: CAPTAIN_FRONTIER_MODEL,

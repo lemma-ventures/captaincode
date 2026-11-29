@@ -152,6 +152,53 @@ func CallUsage(leg Leg, tokens int, costUSD float64, raw map[string]any) Usage {
 	return NormalizeUsage(u)
 }
 
+// ResultUsage is CallUsage for a whole Result. A cost the transport billed
+// keeps the transport's name as its price source (opencode's per-message
+// bill reads "opencode", not "runtime"). When only tokens are known but the
+// run reported its full split, the estimate prices that split instead of
+// assuming 3:1 over a total that is mostly cache reads. Anything else is
+// CallUsage's estimate, still marked estimated.
+func ResultUsage(leg Leg, res Result) Usage {
+	if res.CostUSD > 0 {
+		u := CallUsage(leg, res.Tokens, res.CostUSD, nil)
+		if res.CostSource != "" {
+			u.PriceSource = res.CostSource
+		}
+		return u
+	}
+	if est, ok := EstimateSplitCost(leg, res.TokenUsage); ok && est > 0 {
+		return NormalizeUsage(Usage{Total: res.Tokens, CostUSD: est, CostStatus: UsageEstimated, PriceSource: "registry-split:" + string(leg)})
+	}
+	return CallUsage(leg, res.Tokens, 0, nil)
+}
+
+// cacheReadPriceRatio prices a cache read against fresh input when the
+// registry lists no cache price: providers charge about a tenth (Kimi K3.1's
+// $0.20 against $2), and pricing a cache-heavy agent run's reads at the full
+// input rate would overstate it several times.
+const cacheReadPriceRatio = 0.1
+
+// EstimateSplitCost prices a run-scoped token split at the leg's registry
+// price. ok is false when the split is not a whole run's or is incomplete:
+// a final message's split says nothing about the steps before it.
+func EstimateSplitCost(leg Leg, tu *TokenUsage) (float64, bool) {
+	if tu == nil || tu.Scope != "run" || tu.Input == nil || tu.Output == nil {
+		return 0, false
+	}
+	s, ok := Spec(leg)
+	if !ok || s.Subscription || (s.PriceIn == 0 && s.PriceOut == 0) {
+		return 0, false
+	}
+	n := func(p *int) float64 {
+		if p == nil {
+			return 0
+		}
+		return float64(*p)
+	}
+	in := n(tu.Input) + n(tu.CacheWrite)
+	return (in*s.PriceIn + n(tu.CacheRead)*s.PriceIn*cacheReadPriceRatio + n(tu.Output)*s.PriceOut) / 1e6, true
+}
+
 // Totals is a billed roll-up plus the accounting-coverage counts M1 reports
 // beside it: a total built from 4 measured and 9 unknown calls is not a bill.
 type Totals struct {

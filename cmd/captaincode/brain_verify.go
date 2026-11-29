@@ -219,7 +219,7 @@ func (b *brain) verifyAndEscalate(ws captaincode.Workspace, leg captaincode.Leg,
 			onDelta(fmt.Sprintf("\n\n[captain: %s failed `%s` - %s on %s at %s effort]\n\n", leg, check.command, label, l, w.Effort))
 		}
 		ran, r, err := b.runWorkerRerouted(w, l, p, onDelta, onStatus, taskID)
-		b.reconcileAttempt(taskID, r.CostUSD)
+		b.reconcileAttempt(taskID, r.BilledUSD())
 		if err != nil {
 			return r, err, verifyResult{}
 		}
