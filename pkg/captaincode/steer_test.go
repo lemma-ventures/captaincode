@@ -258,6 +258,10 @@ func TestOpencodeDispatcherStopKeepsTheStreamedText(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/abort"):
 			aborted <- struct{}{}
 			w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/session/ses_1/message":
+			// The run's bill lookup (opencode_bill.go) lists the session;
+			// it is not the turn.
+			w.Write([]byte(`[]`))
 		case r.URL.Path == "/session/ses_1/message":
 			defer close(messageDone)
 			_, _ = io.Copy(io.Discard, r.Body)
