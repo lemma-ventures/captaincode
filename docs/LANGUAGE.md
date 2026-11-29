@@ -1,6 +1,6 @@
 # The Captain command language
 
-Version **3.3** · normative · implementation: `pkg/captaincode/language.go`
+Version **3.4** · normative · implementation: `pkg/captaincode/language.go`
 
 Every line typed into a Captain session is a program in this language: a task, plus the words
 that say who runs it, how, how often, and in what order. This document defines the language.
@@ -78,7 +78,7 @@ line          = control-line | program | command ;
 control-line  = "/" , control-word , rest-of-line ;
 control-word  = "btw" | "interrupt" | "init" | "context" | "euclid" | "private"
               | "captain" | "help" | "wf" | "workflow" | "run" | "wfrun" | "rename"
-              | "accept" | "reject" | "correction" | "regressed" ;
+              | "accept" | "reject" | "correction" | "regressed" | "roadmap" ;
 
 (* §6.5: programs join whole turns *)
 program       = alt ;
@@ -273,6 +273,7 @@ is not swapped for another one when its login is gone. The control words:
 | `/reject <reason>` | Record the session's last task as rejected. |
 | `/correction <minutes> [reason]` | Record correction minutes on the session's last task. |
 | `/regressed <reason>` | Mark the session's last accepted task as regressed. |
+| `/roadmap` · `/roadmap board` · `/roadmap <ID>` | Where the work stands, read from the records: the brief of the last runs, the five-column board, or one item. It starts no worker ([CLI.md](CLI.md#the-roadmap-board-and-the-brief)). |
 
 ## 7. Limits and errors
 
@@ -334,6 +335,7 @@ Every slash word in the table is reserved. A new leg may not take one of these n
 | `/fable` | Model |
 | `/btw` `/interrupt` `/init` `/context` `/euclid` `/private` `/captain` `/help` `/rename` | Control lines |
 | `/accept` `/reject` `/correction` `/regressed` | Outcome words (control lines, Q13) |
+| `/roadmap` | The roadmap board and brief (control line, P8) |
 | `/wf` `/workflow` `/run` `/wfrun` | Workflow commands |
 
 `/repeat` reserves its control words: `status`, `show`, `watch`, `stop`, `finish`, `wrapup`,
@@ -391,6 +393,7 @@ says why and the version moves.
 
 | Version | Date | Change |
 |---|---|---|
+| 3.4 | 2026-11-29 | `/roadmap` is a control line: it prints the roadmap brief, the board (`/roadmap board`) or one item (`/roadmap <ID>`) from the records and starts no worker. Every line that parsed before reads the same; `/roadmap` was refused as an unknown word. |
 | 3.3 | 2026-11-15 | The outcome words `/accept`, `/reject`, `/correction` and `/regressed` are control lines that record a verdict on the session's last task. They never start a turn. Every line that parsed before reads the same; the words were refused as unknown words. |
 | 3.2 | 2026-11-10 | `/fable` is a modifier: Claude Fable 5.2 on the claude leg for the turn, after `/frontier` or `/claude-cli`, or alone as `/claude /fable`. Every line that parsed before reads the same; `/fable` was refused as an unknown word. |
 | 3.1 | 2026-11-02 | `/repeat edit:` and `/repeat add:` change a running loop's prompt from its next round on. Every line that parsed before reads the same: without the colon, `edit` and `add` still start a task. |

@@ -686,6 +686,11 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !titleReq && b.handleCaptainHelp(w, req, lastUserRaw(req.Messages)) {
 		return
 	}
+	// /roadmap - the board and the brief, read from the records. A control
+	// word, never a task: "where are we?" needs no worker.
+	if !titleReq && b.handleRoadmap(w, req, lastUserRaw(req.Messages)) {
+		return
+	}
 	// /context manages cross-project sharing - a control word, never a task.
 	if !titleReq && b.handleContext(w, req, lastUserRaw(req.Messages)) {
 		return
@@ -1088,6 +1093,10 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			feed.note(n)
 		}
 		if n := b.repeatNotice(req.ws.Dir); n != "" {
+			feed.note(n)
+		}
+		// The roadmap brief written since this folder's last turn.
+		if n := b.briefNotice(req.ws.Dir); n != "" {
 			feed.note(n)
 		}
 	}

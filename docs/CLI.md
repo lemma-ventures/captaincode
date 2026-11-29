@@ -78,6 +78,7 @@ Run controls reach the brain over HTTP and work while a TUI turn streams.
 | `captain status` / `captain watch` | The live (or last) workflow checklist once, or redrawn until it ends |
 | `captain runs [-n 20] [--leg l] [--kind solo\|team\|workflow\|frontier] [--grep text] [--failed]` | Run history (alias `history`). Each row names the model as `harness:model@effort`, the same line as Last Runs. A frontier turn shows claude or codex-cli, not the lane. |
 | `captain show [<id>\|last]` | One run with its full output |
+| `captain roadmap [--cwd DIR] [--brief] [--item ID] [--all] [--runs N] [--json] [--save]` | Where the work stands: the repository's roadmap as a five-column board, then the brief of the last runs. It reads files and starts no worker ([below](#the-roadmap-board-and-the-brief)) |
 | `captain kill [--loops]` | Stop the worker run in flight; `--loops` also ends `/repeat` threads |
 | `captain stop [--finish\|--abort] [--all]` | End this folder's `/repeat` loops after the current round (`--abort` drops the round, `--all` every folder) |
 | `captain parse "<line>"` | Print how captain reads a line — its parse tree — without sending it |
@@ -86,6 +87,97 @@ Run controls reach the brain over HTTP and work while a TUI turn streams.
 | `captain jail --cwd <dir> -- <command>` | Runs one shell command in the OS sandbox a sent turn's commands run in: no network, writes in `<dir>` only, no credentials. The sent-turn policy rewrites commands into this form |
 | `captain send [--reply <token> \| --cwd <dir>] [--leg <leg>] [--from <who>] "<prompt>"` | Hand a prompt to a TUI: its sidebar submits it into the session as if typed (a watcher, a cron, a script can drive a TUI). `--reply` (or `CAPTAIN_REPLY`) takes the token a worker's prompt gives it, and delivers to the session that worker's turn came from, even after a brain restart. `--cwd` sends to the TUI open in a folder, including another project's. It refuses a prompt that starts a loop or a program (`/repeat`, `( … )`, `\|\|`, `until:`): only a typed prompt starts one. A folder accepts at most `CAPTAIN_INBOX_QUOTA` (5) of them between two turns the user types |
 | `captain ui` | Open opencode's own TUI on the worker sessions (`opencode attach`) |
+
+### The roadmap board and the brief
+
+`captain roadmap` answers "where are we?" from records that already exist. It
+starts no worker, calls no model and needs no brain. Measured on the
+development Mac (29 November 2026): 1.9 to 2.4 s on this repository's roadmap
+(328 KB, 44 items, 68 revisions), with the landing check of three
+repositories.
+
+**The board.** It reads `docs/ROADMAP.md` and `ROADMAP.md` (or the documents
+that `.captaincode/roadmap.json` lists as `{"docs": [...]}`). A table counts
+when it has a `Status` or `State` column, or the lifecycle columns
+`Formalized`, `Specified`, `Implemented`, `Tested`, `Released`. Each row goes
+to one of five columns:
+
+| Column | A row goes here when its status opens with |
+|---|---|
+| Backlog | `proposed`, `planned`, `not started`, `deferred`, `next`, `after X`, or `blocked` on something that is not a person |
+| On-going | `in progress`, `started`, `partial`, `steps 1-2 done` |
+| Done | `implemented`, `built`, or `done` with a release or acceptance still owed |
+| Human review | `needs you`, `awaiting approval`, `blocked` on the owner, or an open decision in the register names the row |
+| Completed | `done`, `closed`, `merged`, `released`, `landed` |
+
+`--item ID` prints why a row is in its column. A status with no state word is
+placed and marked `status unclear`. A table that has IDs and no status column
+is not guessed at: the board names it, so you can add the column.
+
+A plan with numbered steps works the same way. A `Step` column holds the IDs
+(`1`, `2`, ...), a heading such as `### Step 5 - Pinned bundle` is the
+specification of row 5, and a status such as `not started; after steps 5 and
+6` says what the row waits for. A document can hold a second table with a
+`State` column that is no plan (an inventory, a comparison). The config keeps
+the tables under the headings you name:
+
+```json
+{"docs": ["docs/ROADMAP.md", {"path": "docs/PLAN.md", "under": ["3. Steps"]}]}
+```
+
+**The history.** The board replays the document through its git commits.
+Each item carries the dates it changed column, and a change that is not
+committed shows as such. A history larger than 96 MiB is replayed from its
+newest revisions; the board says how many older ones it did not read.
+
+**The references.** Each item lists what its row and its spec section name:
+decisions, commits, documents and files. A commit whose subject names the
+item's ID is added, with the files it changed. These are the parts of the
+repository the item involves.
+
+**The brief.** It covers the last 10 finished runs of the repository
+(`--runs N`): what is on-going, which items changed column, which items the
+runs named, where they read or changed files, what each run did, what waits
+for you, what can start next, and what is built and not landed.
+
+- **The runs of the repository.** A run in a linked worktree counts: a
+  workflow stage and a sibling TUI run in one. The run journal entry names the
+  main checkout, so the run stays with its repository after the worktree is
+  removed. In a linked worktree the board reads that checkout's documents and
+  the repository's runs, decisions and briefs.
+- **What the runs did.** One line per run, newest first. `did` is captain's
+  digest of the run: the two sentences a `/repeat` loop writes after each
+  round, saved since this version. `said` is how the answer opens. A
+  streaming worker opens with its plan, so the brief does not call that a
+  result.
+- **Not landed.** For this checkout, and for up to three repositories beside
+  it that the last runs worked in: the changed files and the new files that
+  are not committed, and the commits that no remote branch holds. The board
+  runs `git status` and `git rev-list` there. It reads no file of those
+  repositories and writes nothing. A run older than 14 days names no
+  repository.
+
+It adds a line under `Look at this` when the runs and the roadmap part ways:
+
+- no item changed column in 5 or more runs;
+- 70% or more of the runs name no roadmap item;
+- 70% or more of the runs read or changed files in one folder or in another repository;
+- every open item waits for you, is blocked or is only proposed;
+- an on-going item has not moved in 14 days and no run names it;
+- a listed repository holds 25 or more files that are not committed, or 10 or
+  more commits that are not pushed.
+
+In a TUI, `/roadmap` prints the brief, `/roadmap board` the board and
+`/roadmap <ID>` one item. The brain also writes a brief after every 5 finished
+runs in a repository and at the end of each `/repeat` loop, with up to five
+plain sentences from the compaction leg on top of the facts
+(`CAPTAIN_BRIEF_EVERY`, `CAPTAIN_BRIEF_NARRATIVE` in
+[CONFIGURATION.md](CONFIGURATION.md)). Briefs are saved in
+`~/.captaincode/briefs`, one private file per repository.
+
+`--json` prints the whole board (`"schema": "captain.roadmap.v1"`). A program
+that may hold an older `captain` must check the binary for that string before
+it runs `captain roadmap`: an older binary reads the word as a task.
 
 ## Skills
 

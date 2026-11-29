@@ -113,6 +113,7 @@ How LangGraph, CrewAI, AutoGen and others map onto programs:
 | `/reject <reason>` | Record the session's last task as rejected |
 | `/correction <minutes> [reason]` | Record correction minutes on the session's last task |
 | `/regressed <reason>` | Mark the session's last accepted task as regressed |
+| `/roadmap` · `/roadmap board` · `/roadmap <ID>` | Where the work stands, with no worker: the brief of the last runs, the five-column board, or one item. Captain also shows a brief after every 5 finished runs and at the end of a `/repeat` loop (`CAPTAIN_BRIEF_EVERY`) |
 
 `/repeat` control words take an optional `last`, `all` or `rp_…` thread id. Anything
 wordier is a task: `/repeat watch the queue` repeats that task.

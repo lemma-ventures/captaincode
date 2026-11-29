@@ -542,7 +542,8 @@ type JournalEntry struct {
 	Leg        string    `json:"leg,omitempty"`
 	Outcome    string    `json:"outcome"` // ok | partial | failed
 	DurationMs int64     `json:"duration_ms,omitempty"`
-	Repo       string    `json:"repo,omitempty"` // repo root the run worked in
+	Repo       string    `json:"repo,omitempty"`      // repo root the run worked in
+	MainRepo   string    `json:"main_repo,omitempty"` // the repository's main checkout, when Repo is a linked worktree of it (roadmap_runs.go)
 	Files      []string  `json:"files,omitempty"`
 	Log        string    `json:"log,omitempty"`
 	Error      string    `json:"error,omitempty"`
@@ -576,6 +577,13 @@ func JournalRun(cwd string, e JournalEntry) (string, error) {
 	}
 	if e.Repo == "" {
 		e.Repo = RepoRoot(cwd)
+	}
+	// A workflow stage runs in a linked worktree that is removed afterwards:
+	// the entry names the main checkout, so the run stays with its repository.
+	if e.MainRepo == "" && e.Repo != "" {
+		if main := roadmapMainCheckout(e.Repo); main != presenceRealPath(e.Repo) {
+			e.MainRepo = main
+		}
 	}
 	e.Task = Scrub(clipText(strings.Join(strings.Fields(e.Task), " "), 300))
 	e.Error = Scrub(clipText(e.Error, 200))

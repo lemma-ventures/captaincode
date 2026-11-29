@@ -65,6 +65,8 @@ func cmdBrain(args []string) {
 		cancelTree: captaincode.NewCancelTree(),
 	}
 	b.roster.lastBusy = time.Now()
+	b.briefs.on = true // a brief after every few finished runs (brain_roadmap.go)
+	b.briefs.history = readHistory
 	// CAPTAIN_LEGS=free,codex restricts the worker pool to models the fork's
 	// opencode can actually run (unset = all). The director never picks a leg
 	// outside this set, so it can't route to an unconfigured provider.
@@ -496,6 +498,8 @@ type brain struct {
 
 	// roundSummaryFn stubs the per-round digest in tests; nil → compaction leg.
 	roundSummaryFn func(text string) string
+	// briefs holds the automatic roadmap briefs (brain_roadmap.go).
+	briefs briefState
 	// queueRunFn stubs the queue's own run of a signed prompt in tests
 	// (brain_queue.go); nil → a real chatCompletions call.
 	signedQueueRunFn func(w http.ResponseWriter, r *http.Request)
@@ -2573,6 +2577,10 @@ func (b *brain) pushActivity(a activity) {
 	b.markRecord(&a)
 	b.acts = capActs(append(b.acts, a))
 	b.amu.Unlock()
+	// A finished turn may be the one that makes the next roadmap brief due.
+	if a.Kind == "done" && a.Dir != "" && b.briefs.on {
+		go b.afterRun(a.Dir)
+	}
 }
 
 // activityFeed serves the recent feed newest-first for the sidebar to render.

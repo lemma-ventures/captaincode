@@ -154,6 +154,8 @@ var slashControlWords = []string{
 	"btw", "interrupt", "rename", "captain", "help", "init", "euclid", "context", "private",
 	// outcome words (Q13): a verdict on the session's last task, never a task
 	"accept", "reject", "correction", "regressed",
+	// the roadmap board and brief (P8): read from the records, never a task
+	"roadmap",
 }
 
 // SlashCommands is every /word a turn may start with: the control words,

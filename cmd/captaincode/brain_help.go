@@ -48,6 +48,7 @@ const captainHelp = `### Captain Code - commands
 - ` + "`/init`" + ` - regenerate worker permissions (web, edits, bash; .env stays denied)
 - ` + "`/context status|publish on|off|consume all|none|<path>`" + ` - cross-project sharing (off by default)
 - ` + "`/euclid status`" + ` · ` + "`/euclid distill [apply]`" + ` - Euclid memory: your brains, and register edits from the run journal (` + "`captain euclid init [--repo]`" + ` to start · ` + "`captain euclid link <repo>`" + ` / ` + "`links`" + ` for cross-repo memory)
+- ` + "`/roadmap`" + ` - where the work stands, with no worker: what the roadmap targets, what the last runs did, what waits for you · ` + "`/roadmap board`" + ` the five columns · ` + "`/roadmap <ID>`" + ` one item
 - ` + "`/captain director`" + ` - who directs, why, and how much each judge has worked lately
 - ` + "`/captain claude`" + ` (any judge leg) · ` + "`/captain frontier`" + ` best-ranked · ` + "`/captain quality`" + ` best of tier 2 · ` + "`/captain auto`" + ` least-used capable · ` + "`/captain reset`" + `
 - ` + "`/captain more oss`" + ` (also cheap, quality, fast, frontier, deterministic) · ` + "`/captain less oss`" + ` · ` + "`/captain more oss 20%`" + ` · ` + "`/captain oss=20% frontier=30% …`" + ` - the routing mix; prints the targets. Unset, frontier=quality=cheap=fast=oss=20% and deterministic=0, and that default does not steer
@@ -60,6 +61,7 @@ reach the brain until it ends. Press **Esc** to free the input, or use the shell
 - ` + "`captain stop`" + ` - end a /repeat loop after the current round
 - ` + "`captain runs`" + ` / ` + "`captain show <id>`" + ` - every run, with full output
 - ` + "`captain status`" + ` / ` + "`captain watch`" + ` - what is running now
+- ` + "`captain roadmap`" + ` - the roadmap board and the brief of the last runs (reads files; no worker)
 - ` + "`captain legs`" + ` / ` + "`captain legs add <id> <provider/model>`" + ` - the model registry (no rebuild) · ` + "`captain priors sync`" + ` - leaderboard priors
 `
 

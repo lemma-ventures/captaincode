@@ -125,3 +125,16 @@ keep the entries from both sides.
 - Question: P7 steps 1-2 are delivered: the routing dataset export and the by-date scoring of the director and hand priors. Should step 3 build the shadow router next?
 - Answered: 2026-11-17
 - Choice: a: Build step 3 - offline shadow router over the exported dataset; no routing change, no spend
+
+## P8 (dq-261129-039681) posted: P8 step 3: start each /repeat round from the roadmap brief
+
+- Posted: 2026-11-29 12:08 UTC
+- Posted by: claude
+- Question: Captain now writes a roadmap brief after every 5 runs and at the end of each loop. Should a /repeat round also start from that brief, and should a loop stop when the brief says nothing is left to build without you?
+- Context: Today each round reads the whole plan to choose its next step, and nothing checks that a loop still works on the roadmap. The brief names the on-going items, what is ready to start, what waits for the user and the signs of drift. Giving it to a round changes what every loop prompt carries. Stopping a loop on it changes when a loop ends.
+- Record: `docs/ROADMAP.md`
+- Options:
+  - a (recommended): Context and stop - each round starts from the brief; the loop stops and says why when every open item waits for you, is blocked or is only proposed; a new /repeat overrides
+  - b: Context only - each round starts from the brief; a loop never stops on it
+  - c: Not yet - read the briefs for a week first, then decide
+- Why a: It ends a loop that has nothing on the roadmap to build, the case that took about 120 rounds in November.

@@ -204,6 +204,20 @@ fix the login bug /speed
 /regressed it broke the login flow
 = (control regressed "it broke the login flow")
 
+# /roadmap is a control line (3.4): the board and the brief, never a task
+
+/roadmap
+= (control roadmap)
+
+/roadmap board
+= (control roadmap "board")
+
+/roadmap BB5
+= (control roadmap "BB5")
+
+where are we on the roadmap /roadmap.md
+= (auto "where are we on the roadmap /roadmap.md")
+
 # Prose stays prose
 
 check that x > y holds for all n

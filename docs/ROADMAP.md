@@ -109,6 +109,7 @@ failure no longer reproduces on this tree.) |
 | P5 | An optional tool-marketplace MCP (Monid) under the task budget | Tools | proposed |
 | P6 | Fine-tuning as a delegated task (Brewery AI) | Workers | proposed |
 | P7 | A routing dataset from the journal and the verdicts; offline router eval | M5 | steps 1–2 done (16 November 2026, dq-261116-9b3a84 and dq-261116-a61645): `captain why --export <file>` joins decision, task class, leg, gate result, repairs, billed cost and verdict per attempt, with the prompt as a SHA-256 and no change to routing; `captain why --score <file> [--cutoff YYYY-MM-DD]` splits that dataset by date and scores the director's actual routing and the hand priors on acceptance rate and cost per accepted task (9 package tests, 4 command tests, both full package suites, `go vet` and `gofmt` green; a live run on the development Mac scored 3,760 rows). Step 3 done (dq-261117-f0191b, 17 November 2026): `captain why --shadow <file>` trains a per-domain policy on the scoring split and prints director/prior/learned side by side on the held-out split - agreement, coverage, positions, try-ok, pair order, cost per accepted and a head-to-head that refuses a claim under 10 tasks (8 package tests, 4 command tests, 2.13-2.28 ms per evaluation, a live 3,816-row run, no routing change and no spend) (P1–P6 remain proposed) |
+| P8 | A roadmap board and a brief after every n runs: `captain roadmap`, `/roadmap` | TUI, Galaxy | in progress (29 November 2026): step 1, the captain side, is built. `captain roadmap` reads the roadmap tables into five columns (backlog, on-going, done, human review, completed), replays the document through git for each item's history, joins the open decisions and the run journal, and prints the brief of the last runs with the signs that the runs and the roadmap part ways. `/roadmap` gives the same answer in the TUI with no worker (language 3.4). The brain writes a brief after every 5 finished runs and at the end of each `/repeat` loop. On this roadmap (328 KB, 68 revisions) the command prints in 1.1 s; 24 package, command and brain tests and 4 language conformance cases pass. Step 2, the Galaxy board page that reads `captain roadmap --json`, is built in the private prototype. A second pass the same day made the brief say results and landing state: runs in linked worktrees count, each loop round's digest is saved and shown as what the run did, a brief written outside a loop digests the runs it lists, and the brief names the files that are not committed and the commits that are not pushed, here and in the repositories beside this one that the runs worked in. A plan with numbered steps, `Step N` headings and `after step N` statuses reads as a board; the config can keep the tables under named headings. A history past the read limit keeps its newest revisions. 36 package, command and brain tests pass. Still to do: rebuild the installed binaries and restart the brain when idle. Step 3, the brief as each `/repeat` round's starting context, waits for dq-261129-039681 |
 
 BB2's live combined-runtime evidence closed on 16 November 2026. BB4's Claude
 composition, CLI status, concurrent workspace isolation, TUI join and real host
@@ -4029,6 +4030,102 @@ shadow turns for 7 days - record what each policy would pick beside the
 decision (`ShadowDecision` already writes such a record for the triage
 sidecar), let the runs settle, then re-run this same report over the joined
 rows. No routing change, no spend, same claim bar.
+
+#### P8. A roadmap board and a brief after every n runs
+
+Source: the user's own prompts. On this machine and a second one, about 50
+prompts in 58 days ask where the work stands ("where are we at in the
+roadmap?", "what's left to build?"). They fall on about 25 of those days. The
+figure is a pattern count over the run history; a second count with another
+pattern found about 30 such prompts on one machine alone. Each one starts a
+worker that reads the roadmap again (median 2 minutes, about 3 hours in
+total) and returns text that links to nothing. Two of those answers said that
+a fleet step waited for a decision the plan records as closed: an answer
+that is derived again each time drifts from the records. In the same period each `/repeat`
+round starts by reading the plan to choose its next step, and nothing checks
+that the rounds move the plan: about 120 rounds went to one hardening sweep
+before a status question showed it.
+
+The records that answer the question exist already: the roadmap tables, their
+git history, the decision register and the run journal. P8 joins them.
+
+**Step 1, the captain side (built 29 November 2026).**
+
+- `pkg/captaincode/roadmap.go` reads status tables and lifecycle matrices and
+  places each row in one of five columns. A status with no state word is
+  placed and marked unclear. A table with IDs and no status column is named,
+  not guessed at.
+- `pkg/captaincode/roadmap_board.go` adds each item's column history from the
+  document's commits, the references its row and section name (decisions,
+  commits, documents, files), the files of commits that name its ID, the open
+  decisions (an open question moves the item it names to human review) and
+  the runs that name it.
+- `pkg/captaincode/roadmap_brief.go` writes the brief of the last n runs and
+  flags drift: no item moved, runs that name no item, runs in one folder or in
+  another repository, nothing left to build without the user, a stale
+  on-going item.
+- `captain roadmap` prints the board and the brief; `--json` carries
+  `"schema": "captain.roadmap.v1"`. `/roadmap` answers in the TUI.
+- The brain writes a brief after every `CAPTAIN_BRIEF_EVERY` runs (default 5)
+  and at the end of each `/repeat` loop. The compaction leg may add up to
+  five sentences (`CAPTAIN_BRIEF_NARRATIVE`). Briefs are saved in
+  `~/.captaincode/briefs`, mode 0600.
+
+**Step 1, second pass (built 29 November 2026).** The first brief counted
+runs and could not say what they did. Three defects and two gaps:
+
+- **Runs in a linked worktree were missing.** A workflow stage runs in a
+  worktree that is removed afterwards, and its run is journaled in the main
+  brain under that path. The journal entry now names the main checkout
+  (`main_repo`), and the board reads every journal that can hold the
+  repository's runs (`pkg/captaincode/roadmap_runs.go`). A board built in a
+  linked worktree is named after the repository.
+- **A run's "result" was the opening of its answer.** A streaming worker
+  opens with its plan, so the brief and the model that words it read plans as
+  results. The digest a `/repeat` loop writes after each round is now saved
+  (`SaveRunDigest`) and attached to the run it describes; a brief written
+  after n runs outside a loop digests the runs it lists from their whole
+  answers in the run history. The brief prints `did` for a digest and `said`
+  for an opening, and the model's prompt names the source of each line.
+- **A long history lost its newest revisions.** The replay read oldest first
+  and stopped at 96 MiB, so every committed status then read as a change
+  that is not committed. This roadmap would reach that limit near 290
+  revisions. The replay now keeps the newest revisions that fit.
+- **Landing state.** The brief names what is built and not landed: files that
+  are not committed and commits that no remote branch holds, in this checkout
+  and in up to three repositories beside it that the last runs worked in
+  (`pkg/captaincode/roadmap_landing.go`).
+- **A plan with numbered steps.** A `Step` column of numbers, a `### Step 5`
+  heading and an `after step 7` status read as IDs, a specification and a
+  dependency. `.captaincode/roadmap.json` can keep only the tables under
+  named headings. A sibling repository's fleet plan is on a board this way.
+
+**Step 2, the board page (built in the private prototype).** A page with the
+five columns, a detail panel per item, the components each item involves with
+links into the component view, a time bar that shows the board on a past day,
+and the saved briefs.
+
+**Step 3 (open, dq-261129-039681).** Give the current brief to each
+`/repeat` round as its starting context, so a round does not read the whole
+plan to find its next step, and stop a loop when its brief says every open
+item waits for the user. The round's prompt is built in
+`cmd/captaincode/brain_repeat.go` next to the decision context, so the change
+is small; it waits for the owner because it changes what every loop prompt
+carries and when a loop ends.
+
+**Rules.** The board never edits a roadmap. It reads documents inside the
+repository only (`os.Root`), bounds every read, and starts no worker. The
+landing check is the one read outside the repository: `git status` and `git
+rev-list` in the top folder of a repository beside this one, named by one
+folder name from the run journal, with no hook and no file-system monitor.
+A digest is model text about a run: it is flattened, bounded, masked for
+secret-shaped text and saved in a private file. A caller that may hold an
+older binary checks it for the schema string before it runs `captain
+roadmap`.
+
+**Tests.** `go test ./pkg/captaincode -run Roadmap`, `go test
+./cmd/captaincode -run 'Roadmap|Brief'` and `go test ./pkg/captaincode -run
+Language` (the 3.4 conformance cases).
 
 ### Blackbox security backlog (21 October 2026)
 

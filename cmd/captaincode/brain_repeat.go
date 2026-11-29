@@ -814,6 +814,14 @@ func (b *brain) repeatWatch(ctx context.Context, emit, status func(string), dir,
 			emit(fmt.Sprintf("\n---\n\n**%s** ✓ %s · %s\n\n%s\n\n_(full output: `/repeat show`)_\n",
 				r.title(), r.at.Format("15:04:05"), r.dur.Round(time.Second), r.summary))
 		}
+		// The roadmap brief: one after every few rounds, and the loop's
+		// closing one, written where the rounds ran (brain_roadmap.go).
+		b.rmu.Lock()
+		ranIn := th.dir
+		b.rmu.Unlock()
+		if n := b.briefNotice(ranIn); n != "" {
+			emit("\n---\n\n" + n)
+		}
 		if finished {
 			why, final := "", ""
 			b.rmu.Lock()
@@ -1200,6 +1208,12 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 			fmt.Printf("captain brain: repeat %s stopped - %s\n", th.id, th.stopReason)
 			break
 		}
+		// Every few rounds the loop writes a roadmap brief, in the
+		// background, when the next round is about to start. The closing
+		// brief covers the loop as a whole (brain_roadmap.go).
+		if every := briefEvery(); every > 0 && i > 0 && i%every == 0 {
+			go b.writeBrief(iter.ws.Dir, every, "runs", true)
+		}
 		decisionContext := repeatDecisionContext(iter.ws.Dir)
 		start := time.Now()
 		b.rmu.Lock()
@@ -1257,6 +1271,8 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 			// Outside the lock: it reads history and makes calls.
 			final = roundFinal(task, start)
 			digest = b.roundSummary(iter.ws.Dir, task, full, final)
+			ended := time.Now()
+			b.keepRoundDigest(iter.ws.Dir, start, ended, task, digest)
 		}
 		if strings.TrimSpace(final) == "" {
 			final = full
@@ -1325,6 +1341,12 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		case <-time.After(repeatPause):
 		}
 	}
+	// The loop's closing brief, before the loop reads as finished: a
+	// watcher prints it ahead of the loop's last line.
+	b.rmu.Lock()
+	ranIn, ran := th.dir, th.done
+	b.rmu.Unlock()
+	b.loopBrief(ranIn, ran)
 	b.rmu.Lock()
 	th.finished = true
 	b.rmu.Unlock()

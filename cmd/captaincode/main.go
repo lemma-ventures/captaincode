@@ -46,6 +46,10 @@ func main() {
 		cmdVersion()
 		return
 	}
+	if len(os.Args) > 1 && isRoadmapWord(os.Args[1]) { // reads files only: no ledger, no worker
+		cmdRoadmap(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "secrets" {
 		cmdSecrets(os.Args[2:])
 		return
@@ -299,7 +303,7 @@ func main() {
 
 	if len(args) == 0 {
 		if !stdoutIsTerminal() {
-			fmt.Println("usage: captain [--prefer quality|speed|save] [--until <cmd>] [--no-manager] \"task\" | captain with <leg> \"task\" | captain why | captain quota | captain stats | captain ui")
+			fmt.Println("usage: captain [--prefer quality|speed|save] [--until <cmd>] [--no-manager] \"task\" | captain with <leg> \"task\" | captain why | captain quota | captain stats | captain ui | captain roadmap")
 			os.Exit(2)
 		}
 		repl(ledger, *prefer, *until, *maxIters, *noManager)
