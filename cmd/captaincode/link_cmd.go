@@ -36,7 +36,7 @@ func linkTerminal() error {
 	return nil
 }
 
-const linkUsage = "usage: captain link add <dir> [--queue] | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
+const linkUsage = "usage: captain link add <dir> [--queue] | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
 
 func runLink(args []string) error {
 	if len(args) == 0 {
@@ -144,6 +144,25 @@ func runLink(args []string) error {
 		} else {
 			fmt.Println("no hub is paired with this machine")
 		}
+		return nil
+	case "auto":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: captain link auto queue|active|off")
+		}
+		mode := args[1]
+		if mode == "off" {
+			mode = ""
+		} else if e := linkTerminal(); e != nil {
+			return e
+		}
+		if err := captaincode.LinkSetAuto(mode); err != nil {
+			return err
+		}
+		if mode == "" {
+			fmt.Println("automatic linking off: only folders linked with captain link add stay linked")
+			return nil
+		}
+		fmt.Printf("every folder with a presence label is now linked (%s); captain presence link adds one\n", mode)
 		return nil
 	case "status", "list":
 		fs := flag.NewFlagSet("link status", flag.ContinueOnError)
@@ -256,9 +275,10 @@ func linkPair(hubURL, caFile string, wait time.Duration) error {
 type linkStatusFolder struct {
 	Label     string `json:"label"`
 	Mode      string `json:"mode"`
-	AddedAt   string `json:"added_at"`
+	AddedAt   string `json:"added_at,omitempty"`
 	Root      string `json:"root"`
 	ProjectID string `json:"project_id,omitempty"`
+	Presence  bool   `json:"presence,omitempty"` // linked through its presence label
 }
 
 type linkStatusHub struct {
@@ -276,6 +296,7 @@ type linkStatusRecord struct {
 	MachineID string             `json:"machine_id"`
 	Hub       *linkStatusHub     `json:"hub,omitempty"`
 	Linked    int                `json:"linked"`
+	Auto      string             `json:"auto,omitempty"`
 	Folders   []linkStatusFolder `json:"folders"`
 }
 
@@ -336,20 +357,29 @@ func linkStatus(asJSON bool) error {
 	}
 	list := make([]linkStatusFolder, 0, len(folders))
 	for _, folder := range folders {
+		added := time.Unix(folder.AddedAt, 0).UTC().Format(time.RFC3339)
+		if folder.Presence {
+			added = ""
+		}
 		list = append(list, linkStatusFolder{
 			Label:     filepath.Base(folder.Root),
 			Mode:      folder.Mode,
-			AddedAt:   time.Unix(folder.AddedAt, 0).UTC().Format(time.RFC3339),
+			AddedAt:   added,
 			Root:      folder.Root,
 			ProjectID: folder.ProjectID,
+			Presence:  folder.Presence,
 		})
+	}
+	auto, err := captaincode.LinkAutoMode()
+	if err != nil {
+		return err
 	}
 	hub, err := linkHubView()
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		record := linkStatusRecord{Key: identity, MachineID: machineID, Hub: hub, Linked: len(list), Folders: list}
+		record := linkStatusRecord{Key: identity, MachineID: machineID, Hub: hub, Linked: len(list), Auto: auto, Folders: list}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(record)
@@ -369,13 +399,20 @@ func linkStatus(asJSON bool) error {
 			fmt.Printf("paired since %s\n", hub.ApprovedAt)
 		}
 	}
+	if auto != "" {
+		fmt.Printf("automatic linking: %s (every folder with a presence label)\n", auto)
+	}
 	fmt.Printf("linked folders: %d\n", len(list))
 	for _, folder := range list {
 		project := folder.ProjectID
 		if project == "" {
 			project = "-"
 		}
-		fmt.Printf("  %-24s %-6s %-32s %s\n", folder.Label, folder.Mode, project, folder.Root)
+		how := ""
+		if folder.Presence {
+			how = "  (presence label)"
+		}
+		fmt.Printf("  %-24s %-6s %-32s %s%s\n", folder.Label, folder.Mode, project, folder.Root, how)
 	}
 	return nil
 }

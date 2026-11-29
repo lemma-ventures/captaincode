@@ -169,6 +169,9 @@ type LinkFolder struct {
 	Mode      string `json:"mode"`
 	AddedAt   int64  `json:"added_at"`
 	ProjectID string `json:"project_id,omitempty"`
+	// Presence marks a folder linked only because it has a presence label
+	// while automatic linking is on (link_auto.go). It is never stored.
+	Presence bool `json:"-"`
 }
 
 type linkState struct {
@@ -178,6 +181,10 @@ type linkState struct {
 	// omitted while there is none, so a registry from the folder-only
 	// protocol still reads as it was written.
 	Hub *LinkHub `json:"hub,omitempty"`
+	// Auto is the mode the brain links a folder in when a TUI opens there
+	// (link_auto.go): "" (off), "queue" or "active". Only a person at a
+	// terminal can set it.
+	Auto string `json:"auto,omitempty"`
 }
 
 // LinkCanonicalRoot resolves a folder to the path the registry stores: fully
@@ -315,13 +322,31 @@ func sortLinkFolders(folders []LinkFolder) {
 	sort.Slice(folders, func(i, j int) bool { return folders[i].Root < folders[j].Root })
 }
 
-// LinkFolders lists the opted-in folders, sorted by root.
+// LinkFolders lists the opted-in folders, sorted by root: those linked one
+// by one, and, while automatic linking is on, every folder with a presence
+// label, in the automatic mode.
 func LinkFolders() ([]LinkFolder, error) {
 	state, err := linkRead()
 	if err != nil {
 		return nil, err
 	}
 	out := append([]LinkFolder{}, state.Folders...)
+	if state.Auto != "" {
+		labelled, err := linkPresenceRoots()
+		if err != nil {
+			return nil, err
+		}
+		have := make(map[string]bool, len(out))
+		for _, f := range out {
+			have[f.Root] = true
+		}
+		for _, root := range labelled {
+			if !have[root] {
+				have[root] = true
+				out = append(out, LinkFolder{Root: root, Mode: state.Auto, Presence: true})
+			}
+		}
+	}
 	sortLinkFolders(out)
 	return out, nil
 }

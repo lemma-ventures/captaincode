@@ -427,7 +427,7 @@ A paired hub relays the exact envelope, assertion and text as a signed `prompt`
 event. The hub account and link signature authorize transport only. The brain
 performs the same local screening receipt, passkey, machine, folder, text,
 expiry, origin, RP ID, counter and nonce checks as a direct signed prompt.
-The folder must also have opted in with `captain link add`.
+The folder must also have opted in with `captain link add`, or carry a presence label while `captain link auto queue|active` is on.
 
 `VerifyPromptReadOnly` records the read-only scope in the durable grant. The
 worker is a sent turn with an additional read-only contract, not a typed turn.
