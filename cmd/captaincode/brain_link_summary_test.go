@@ -114,3 +114,29 @@ func TestTurnSummariesExcludeUnlinkedAndOrdinaryQueueEntries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, summaries)
 }
+
+// A hub prompt whose runs all failed before doing any work moves to
+// failed/, not done/: the browser still gets a failed summary, and a
+// redelivery of the same prompt finds the entry instead of queueing it
+// again.
+func TestSignedQueueFailedHubPromptOffersSummaryAndIsNotQueuedAgain(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	_, err := captaincode.LinkAdd(dir, captaincode.LinkModeActive)
+	require.NoError(t, err)
+	e := sqEntry{ID: "remote", PromptID: "prompt-one", Dir: dir, Text: "inspect", At: time.Now(), Failures: 3, LastError: "worker not logged in"}
+	require.NoError(t, sqWrite("pending", e))
+	sqFail(e, "3 tries failed before doing any work: worker not logged in")
+
+	failed := sqList("failed")
+	require.Len(t, failed, 1)
+	require.NotNil(t, failed[0].Summary)
+	summaries, err := (&brain{}).linkTurnSummaries()
+	require.NoError(t, err)
+	require.Len(t, summaries, 1)
+	assert.Equal(t, "failed", summaries[0].Status)
+
+	got, ok := sqPrompt("prompt-one")
+	require.True(t, ok, "a redelivered prompt finds its failed entry")
+	assert.Equal(t, "failed", got.Done)
+}

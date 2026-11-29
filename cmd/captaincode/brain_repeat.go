@@ -125,6 +125,7 @@ type repeatThread struct {
 	stopReason string // why the loop ended, when it was not the user
 	finished   bool
 	rounds     []roundRecord
+	carried    []carriedRound // what the next round is told of the earlier ones (brain_repeat_carry.go)
 	// live is the running round's progress so far (the worker's tool
 	// activity and heartbeats), what a watcher shows between two rounds.
 	live      []string
@@ -530,6 +531,53 @@ func (b *brain) repeatStopHTTP(w http.ResponseWriter, r *http.Request) {
 		msg = b.repeatAbort(dir, id)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "result": msg})
+}
+
+// repeatThreadStatus is one loop as GET /v1/repeat/status reports it.
+type repeatThreadStatus struct {
+	ID       string    `json:"id"`
+	Dir      string    `json:"dir"`
+	Origin   string    `json:"origin"`
+	Task     string    `json:"task"`
+	Target   int       `json:"target"` // 0 = until stopped
+	Done     int       `json:"done"`
+	Failed   int       `json:"failed"`
+	InFlight bool      `json:"in_flight"`
+	Stopped  bool      `json:"stopped"`
+	Finished bool      `json:"finished"`
+	Started  time.Time `json:"started"`
+}
+
+// repeatStatusHTTP lists the repeat threads, read-only: a status bar or a
+// script can see what loops are running without driving one, which every
+// other /v1/repeat endpoint does (stop stops, ctl answers a control word).
+// GET /v1/repeat/status[?cwd=<dir>][&all=1] - cwd keeps the folder's own
+// threads (those running in it or started from it), all=1 adds finished ones.
+func (b *brain) repeatStatusHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET")
+		return
+	}
+	dir, mine := workspaceFilter(r)
+	all := r.URL.Query().Get("all") == "1"
+	out := []repeatThreadStatus{}
+	b.rmu.Lock()
+	for k, th := range b.repeats { // not repeatState(): a read must not create the table
+		if (th.finished && !all) || (mine && !th.matches(k, dir, "all")) {
+			continue
+		}
+		out = append(out, repeatThreadStatus{ID: k, Dir: th.dir, Origin: th.origin, Task: th.task,
+			Target: th.target, Done: th.done, Failed: th.failed, InFlight: th.inFlight,
+			Stopped: th.stopped, Finished: th.finished, Started: th.started})
+	}
+	b.rmu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Started.Equal(out[j].Started) {
+			return out[i].Started.Before(out[j].Started)
+		}
+		return out[i].ID < out[j].ID
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"threads": out})
 }
 
 // repeatCtlHTTP is a control word typed while a watch streams. The TUI
@@ -1096,6 +1144,7 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 		started:   time.Now(),
 		cancel:    cancel,
 	}
+	th.carried = priorRounds(th.dir, task, th.started)
 	b.rmu.Lock()
 	b.repeatState()[th.id] = th
 	b.rmu.Unlock()
@@ -1110,6 +1159,20 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 	fmt.Printf("captain brain: repeat %s started (target=%d) - %s\n", th.id, count, promptPeek(task))
 	go b.runRepeat(ctx, th, iter)
 	return th
+}
+
+// roundTask is the next round's task: the prompt as it is now, what a round
+// is, the repository's latest answered decisions, and what the earlier
+// rounds did. Called under rmu.
+func (th *repeatThread) roundTask(decisionContext string) string {
+	text := th.task + roundContract + decisionContext + th.roundsSoFar()
+	// A round that deferred is not a state the next round may inherit
+	// silently: name it, in the task itself.
+	if n := len(th.rounds); n > 0 && th.rounds[n-1].noop {
+		prev := th.rounds[n-1]
+		text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(prev.text))
+	}
+	return text
 }
 
 func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq) {
@@ -1146,14 +1209,7 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// loop of 2-4 h rounds could only be changed by stopping it).
 		round := iter
 		round.Model = th.model
-		text := th.task + roundContract + decisionContext
-		// A round that deferred is not a state the next round may inherit
-		// silently: name it, in the task itself.
-		if n := len(th.rounds); n > 0 && th.rounds[n-1].noop {
-			prev := th.rounds[n-1]
-			text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(prev.text))
-		}
-		round.Messages = withRoundTask(iter.Messages, text)
+		round.Messages = withRoundTask(iter.Messages, th.roundTask(decisionContext))
 		b.rmu.Unlock()
 		rec := &captureWriter{onStatus: func(s string) {
 			b.rmu.Lock()
@@ -1196,12 +1252,17 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		}
 		task := th.task
 		b.rmu.Unlock()
-		digest := ""
+		digest, final := "", ""
 		if errText == "" {
 			// Outside the lock: it reads history and makes calls.
-			digest = b.roundSummary(iter.ws.Dir, task, full, roundFinal(task, start))
+			final = roundFinal(task, start)
+			digest = b.roundSummary(iter.ws.Dir, task, full, final)
+		}
+		if strings.TrimSpace(final) == "" {
+			final = full
 		}
 		b.rmu.Lock()
+		th.carryRound(th.done, digest, final, errText)
 		noop := errText == "" && roundDeferred(text)
 		th.rounds = append(th.rounds, roundRecord{n: th.done, at: start,
 			dur: time.Since(start), text: text, summary: digest, err: errText, noop: noop})

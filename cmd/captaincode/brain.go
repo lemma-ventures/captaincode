@@ -198,6 +198,7 @@ func cmdBrain(args []string) {
 	mux.HandleFunc("/v1/activity", b.activityFeed)
 	mux.HandleFunc("/v1/workflow/status", b.workflowStatus)
 	mux.HandleFunc("/v1/repeat/stop", b.repeatStopHTTP)
+	mux.HandleFunc("/v1/repeat/status", b.repeatStatusHTTP) // read-only: the loops, for a status bar or a script
 	mux.HandleFunc("/v1/repeat/ctl", b.repeatCtlHTTP)
 	mux.HandleFunc("/v1/btw", b.btwHTTP)
 	mux.HandleFunc("/v1/parallel", b.parallelHTTP)
