@@ -138,3 +138,8 @@ keep the entries from both sides.
   - b: Context only - each round starts from the brief; a loop never stops on it
   - c: Not yet - read the briefs for a week first, then decide
 - Why a: It ends a loop that has nothing on the roadmap to build, the case that took about 120 rounds in November.
+
+## P8 (dq-261129-039681) answered: P8 step 3: start each /repeat round from the roadmap brief
+
+- Answered: 2026-11-29 21:06 UTC, in Galaxy
+- Choice: a, Context and stop

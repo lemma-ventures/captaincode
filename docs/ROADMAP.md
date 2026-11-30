@@ -109,7 +109,7 @@ failure no longer reproduces on this tree.) |
 | P5 | An optional tool-marketplace MCP (Monid) under the task budget | Tools | proposed |
 | P6 | Fine-tuning as a delegated task (Brewery AI) | Workers | proposed |
 | P7 | A routing dataset from the journal and the verdicts; offline router eval | M5 | steps 1–2 done (16 November 2026, dq-261116-9b3a84 and dq-261116-a61645): `captain why --export <file>` joins decision, task class, leg, gate result, repairs, billed cost and verdict per attempt, with the prompt as a SHA-256 and no change to routing; `captain why --score <file> [--cutoff YYYY-MM-DD]` splits that dataset by date and scores the director's actual routing and the hand priors on acceptance rate and cost per accepted task (9 package tests, 4 command tests, both full package suites, `go vet` and `gofmt` green; a live run on the development Mac scored 3,760 rows). Step 3 done (dq-261117-f0191b, 17 November 2026): `captain why --shadow <file>` trains a per-domain policy on the scoring split and prints director/prior/learned side by side on the held-out split - agreement, coverage, positions, try-ok, pair order, cost per accepted and a head-to-head that refuses a claim under 10 tasks (8 package tests, 4 command tests, 2.13-2.28 ms per evaluation, a live 3,816-row run, no routing change and no spend) (P1–P6 remain proposed) |
-| P8 | A roadmap board and a brief after every n runs: `captain roadmap`, `/roadmap` | TUI, Galaxy | in progress (29 November 2026): step 1, the captain side, is built. `captain roadmap` reads the roadmap tables into five columns (backlog, on-going, done, human review, completed), replays the document through git for each item's history, joins the open decisions and the run journal, and prints the brief of the last runs with the signs that the runs and the roadmap part ways. `/roadmap` gives the same answer in the TUI with no worker (language 3.4). The brain writes a brief after every 5 finished runs and at the end of each `/repeat` loop. On this roadmap (328 KB, 68 revisions) the command prints in 1.1 s; 24 package, command and brain tests and 4 language conformance cases pass. Step 2, the Galaxy board page that reads `captain roadmap --json`, is built in the private prototype. A second pass the same day made the brief say results and landing state: runs in linked worktrees count, each loop round's digest is saved and shown as what the run did, a brief written outside a loop digests the runs it lists, and the brief names the files that are not committed and the commits that are not pushed, here and in the repositories beside this one that the runs worked in. A plan with numbered steps, `Step N` headings and `after step N` statuses reads as a board; the config can keep the tables under named headings. A history past the read limit keeps its newest revisions. 36 package, command and brain tests pass. Still to do: rebuild the installed binaries and restart the brain when idle. Step 3, the brief as each `/repeat` round's starting context, waits for dq-261129-039681 |
+| P8 | A roadmap board and a brief after every n runs: `captain roadmap`, `/roadmap` | TUI, Galaxy | in progress (29 November 2026): step 1, the captain side, is built. `captain roadmap` reads the roadmap tables into five columns (backlog, on-going, done, human review, completed), replays the document through git for each item's history, joins the open decisions and the run journal, and prints the brief of the last runs with the signs that the runs and the roadmap part ways. `/roadmap` gives the same answer in the TUI with no worker (language 3.4). The brain writes a brief after every 5 finished runs and at the end of each `/repeat` loop. On this roadmap (328 KB, 68 revisions) the command prints in 1.1 s; 24 package, command and brain tests and 4 language conformance cases pass. Step 2, the Galaxy board page that reads `captain roadmap --json`, is built in the private prototype. A second pass the same day made the brief say results and landing state: runs in linked worktrees count, each loop round's digest is saved and shown as what the run did, a brief written outside a loop digests the runs it lists, and the brief names the files that are not committed and the commits that are not pushed, here and in the repositories beside this one that the runs worked in. A plan with numbered steps, `Step N` headings and `after step N` statuses reads as a board; the config can keep the tables under named headings. A history past the read limit keeps its newest revisions. 36 package, command and brain tests pass. Still to do: rebuild the installed binaries and restart the brain when idle. Step 3 decided (dq-261129-039681, 29 November 2026): each `/repeat` round starts from the brief; the loop stops and says why when every open item waits for the user, is blocked or is only proposed; a new `/repeat` overrides. The open question on step 3 is now closed. The build is still to do. |
 
 BB2's live combined-runtime evidence closed on 16 November 2026. BB4's Claude
 composition, CLI status, concurrent workspace isolation, TUI join and real host
@@ -4033,6 +4033,8 @@ rows. No routing change, no spend, same claim bar.
 
 #### P8. A roadmap board and a brief after every n runs
 
+Decision dq-261129-039681 (29 November 2026): user chose option a, Context and stop - each /repeat round starts from the brief; the loop stops and says why when every open item waits for you, is blocked or is only proposed; a new /repeat overrides. The open question on step 3 is now closed.
+
 Source: the user's own prompts. On this machine and a second one, about 50
 prompts in 58 days ask where the work stands ("where are we at in the
 roadmap?", "what's left to build?"). They fall on about 25 of those days. The
@@ -4105,13 +4107,12 @@ five columns, a detail panel per item, the components each item involves with
 links into the component view, a time bar that shows the board on a past day,
 and the saved briefs.
 
-**Step 3 (open, dq-261129-039681).** Give the current brief to each
-`/repeat` round as its starting context, so a round does not read the whole
-plan to find its next step, and stop a loop when its brief says every open
-item waits for the user. The round's prompt is built in
-`cmd/captaincode/brain_repeat.go` next to the decision context, so the change
-is small; it waits for the owner because it changes what every loop prompt
-carries and when a loop ends.
+**Step 3 (dq-261129-039681 answered, 29 November 2026).** Each `/repeat`
+round starts from the current brief, so a round does not read the whole plan
+to find its next step. The loop stops and says why when every open item waits
+for the user, is blocked or is only proposed. A new `/repeat` overrides that
+stop. The round's prompt is built in `cmd/captaincode/brain_repeat.go` next
+to the decision context. The open question is closed. The build is still to do.
 
 **Rules.** The board never edits a roadmap. It reads documents inside the
 repository only (`os.Root`), bounds every read, and starts no worker. The
