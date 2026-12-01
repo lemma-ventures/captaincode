@@ -604,3 +604,41 @@ func BenchmarkLinkVerify(b *testing.B) {
 		}
 	}
 }
+
+func TestLinkReferencesModeIsStoredByRootAndOmittedAtTheDefault(t *testing.T) {
+	linkConfig(t)
+	folder := t.TempDir()
+	if _, err := LinkSetReferences(folder, LinkReferencesRun); err == nil {
+		t.Fatal("an unlinked folder took a references mode")
+	}
+	if _, err := LinkAdd(folder, LinkModeQueue); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := LinkFolders()
+	if err != nil || folders[0].References != LinkReferencesNote {
+		t.Fatalf("default %+v %v", folders, err)
+	}
+	if _, err := LinkSetReferences(folder, "everything"); err == nil {
+		t.Fatal("an unknown mode was stored")
+	}
+	if _, err := LinkSetReferences(folder, LinkReferencesOff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LinkAdd(folder, LinkModeActive); err != nil {
+		t.Fatal(err)
+	}
+	folders, _ = LinkFolders()
+	if folders[0].References != LinkReferencesOff || folders[0].Mode != LinkModeActive {
+		t.Fatalf("relinking changed the references mode: %+v", folders)
+	}
+	if _, err := LinkSetReferences(folder, LinkReferencesNote); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(LinkStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "references") {
+		t.Fatalf("the default mode was written: %s", raw)
+	}
+}

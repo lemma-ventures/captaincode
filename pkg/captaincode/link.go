@@ -172,6 +172,23 @@ type LinkFolder struct {
 	// Presence marks a folder linked only because it has a presence label
 	// while automatic linking is on (link_auto.go). It is never stored.
 	Presence bool `json:"-"`
+	// References is what the brain does with a reference the hub routes
+	// here: off, note (held for the owner, the default) or run (queued as
+	// a turn for the folder's open TUI). It is stored by root in
+	// linkState.References, so an automatically linked folder has one too.
+	References string `json:"-"`
+}
+
+// The references modes of a linked folder (brain_link_reference.go).
+const (
+	LinkReferencesOff  = "off"
+	LinkReferencesNote = "note"
+	LinkReferencesRun  = "run"
+)
+
+// LinkReferencesValid reports whether mode is a references mode.
+func LinkReferencesValid(mode string) bool {
+	return mode == LinkReferencesOff || mode == LinkReferencesNote || mode == LinkReferencesRun
 }
 
 type linkState struct {
@@ -185,6 +202,10 @@ type linkState struct {
 	// (link_auto.go): "" (off), "queue" or "active". Only a person at a
 	// terminal can set it.
 	Auto string `json:"auto,omitempty"`
+	// References maps a folder root to its references mode when it is not
+	// the default (note). It is omitted while empty, so a registry that
+	// never changed a mode reads as it was written.
+	References map[string]string `json:"references,omitempty"`
 }
 
 // LinkCanonicalRoot resolves a folder to the path the registry stores: fully
@@ -347,7 +368,58 @@ func LinkFolders() ([]LinkFolder, error) {
 			}
 		}
 	}
+	for i := range out {
+		out[i].References = LinkReferencesNote
+		if mode, ok := state.References[out[i].Root]; ok && LinkReferencesValid(mode) {
+			out[i].References = mode
+		}
+	}
 	sortLinkFolders(out)
+	return out, nil
+}
+
+// LinkSetReferences sets what the brain does with references for one linked
+// folder. The folder must be linked, one by one or automatically.
+func LinkSetReferences(dir, mode string) (LinkFolder, error) {
+	if !LinkReferencesValid(mode) {
+		return LinkFolder{}, fmt.Errorf("references mode must be %q, %q or %q", LinkReferencesOff, LinkReferencesNote, LinkReferencesRun)
+	}
+	root, err := LinkCanonicalRoot(dir)
+	if err != nil {
+		return LinkFolder{}, err
+	}
+	folders, err := LinkFolders()
+	if err != nil {
+		return LinkFolder{}, err
+	}
+	var out LinkFolder
+	found := false
+	for _, folder := range folders {
+		if folder.Root == root {
+			out, found = folder, true
+		}
+	}
+	if !found {
+		return LinkFolder{}, fmt.Errorf("folder is not linked")
+	}
+	_, err = linkUpdate(true, func(s *linkState) error {
+		if mode == LinkReferencesNote {
+			delete(s.References, root)
+		} else {
+			if s.References == nil {
+				s.References = map[string]string{}
+			}
+			s.References[root] = mode
+		}
+		if len(s.References) == 0 {
+			s.References = nil
+		}
+		return nil
+	})
+	if err != nil {
+		return LinkFolder{}, err
+	}
+	out.References = mode
 	return out, nil
 }
 

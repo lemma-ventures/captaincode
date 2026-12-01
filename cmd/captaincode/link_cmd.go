@@ -36,7 +36,7 @@ func linkTerminal() error {
 	return nil
 }
 
-const linkUsage = "usage: captain link add <dir> [--queue] | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
+const linkUsage = "usage: captain link add <dir> [--queue] [--references off|note|run] | references <dir> off|note|run | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
 
 func runLink(args []string) error {
 	if len(args) == 0 {
@@ -49,18 +49,36 @@ func runLink(args []string) error {
 		}
 		var dirs []string
 		queue := false
-		for _, arg := range args[1:] {
+		references := ""
+		rest := args[1:]
+		for i := 0; i < len(rest); i++ {
+			arg := rest[i]
 			if arg == "--queue" {
 				queue = true
 				continue
 			}
+			if arg == "--references" || strings.HasPrefix(arg, "--references=") {
+				value, ok := strings.CutPrefix(arg, "--references=")
+				if !ok {
+					i++
+					if i >= len(rest) {
+						return fmt.Errorf("usage: captain link add <dir> --references off|note|run")
+					}
+					value = rest[i]
+				}
+				if !captaincode.LinkReferencesValid(value) {
+					return fmt.Errorf("usage: captain link add <dir> --references off|note|run")
+				}
+				references = value
+				continue
+			}
 			if strings.HasPrefix(arg, "-") && arg != "-" {
-				return fmt.Errorf("usage: captain link add <dir> [--queue] (unknown flag %s)", arg)
+				return fmt.Errorf("usage: captain link add <dir> [--queue] [--references off|note|run] (unknown flag %s)", arg)
 			}
 			dirs = append(dirs, arg)
 		}
 		if len(dirs) != 1 {
-			return fmt.Errorf("usage: captain link add <dir> [--queue]")
+			return fmt.Errorf("usage: captain link add <dir> [--queue] [--references off|note|run]")
 		}
 		mode := captaincode.LinkModeActive
 		if queue {
@@ -70,7 +88,34 @@ func runLink(args []string) error {
 		if err != nil {
 			return err
 		}
+		if references != "" {
+			if folder, err = captaincode.LinkSetReferences(dirs[0], references); err != nil {
+				return err
+			}
+			fmt.Printf("linked %s (%s, references %s)\n", filepath.Base(folder.Root), folder.Mode, folder.References)
+			return nil
+		}
 		fmt.Printf("linked %s (%s)\n", filepath.Base(folder.Root), folder.Mode)
+		return nil
+	case "references":
+		if e := linkTerminal(); e != nil {
+			return e
+		}
+		if len(args) != 3 || !captaincode.LinkReferencesValid(args[2]) {
+			return fmt.Errorf("usage: captain link references <dir> off|note|run")
+		}
+		folder, err := captaincode.LinkSetReferences(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		switch folder.References {
+		case captaincode.LinkReferencesOff:
+			fmt.Printf("%s refuses references from the hub\n", filepath.Base(folder.Root))
+		case captaincode.LinkReferencesRun:
+			fmt.Printf("%s queues each reference as a turn for its open TUI (held when the injection screen flags it)\n", filepath.Base(folder.Root))
+		default:
+			fmt.Printf("%s holds each reference for you (captain inbox release starts it)\n", filepath.Base(folder.Root))
+		}
 		return nil
 	case "off":
 		if e := linkTerminal(); e != nil {
@@ -279,6 +324,8 @@ type linkStatusFolder struct {
 	Root      string `json:"root"`
 	ProjectID string `json:"project_id,omitempty"`
 	Presence  bool   `json:"presence,omitempty"` // linked through its presence label
+	// References is the folder's references mode: off, note or run.
+	References string `json:"references"`
 }
 
 type linkStatusHub struct {
@@ -362,12 +409,13 @@ func linkStatus(asJSON bool) error {
 			added = ""
 		}
 		list = append(list, linkStatusFolder{
-			Label:     filepath.Base(folder.Root),
-			Mode:      folder.Mode,
-			AddedAt:   added,
-			Root:      folder.Root,
-			ProjectID: folder.ProjectID,
-			Presence:  folder.Presence,
+			Label:      filepath.Base(folder.Root),
+			Mode:       folder.Mode,
+			AddedAt:    added,
+			Root:       folder.Root,
+			ProjectID:  folder.ProjectID,
+			Presence:   folder.Presence,
+			References: folder.References,
 		})
 	}
 	auto, err := captaincode.LinkAutoMode()
@@ -412,7 +460,7 @@ func linkStatus(asJSON bool) error {
 		if folder.Presence {
 			how = "  (presence label)"
 		}
-		fmt.Printf("  %-24s %-6s %-32s %s%s\n", folder.Label, folder.Mode, project, folder.Root, how)
+		fmt.Printf("  %-24s %-6s refs:%-4s %-32s %s%s\n", folder.Label, folder.Mode, folder.References, project, folder.Root, how)
 	}
 	return nil
 }

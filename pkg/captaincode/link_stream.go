@@ -278,6 +278,8 @@ type LinkStreamReport struct {
 	AnswerErrors   int
 	Prompts        int
 	PromptRefusals int
+	References     int
+	RefRefusals    int
 	Summaries      int
 	ProviderErrors int
 	StreamID       string
@@ -344,8 +346,11 @@ type LinkStreamOptions struct {
 	Cards func() ([]LinkDecisionCard, error)
 	// Answer applies one verified owner answer to the local register. An
 	// error means no receipt is sent, so the hub may offer it again later.
-	Answer      func(LinkDecisionAnswer) error
-	Prompt      func(LinkPrompt) error
+	Answer func(LinkDecisionAnswer) error
+	Prompt func(LinkPrompt) error
+	// Reference takes one routed reference (link_reference.go). An error
+	// is sent back as a refused receipt; nil means the machine took it.
+	Reference   func(LinkReference) error
 	Summaries   func() ([]LinkTurnSummary, error)
 	cardSent    *linkCardState
 	summarySent *linkCardState
@@ -418,6 +423,7 @@ type linkStreamMsg struct {
 	streamID string
 	answer   *LinkDecisionAnswer
 	prompt   *LinkPrompt
+	ref      *LinkReference
 	err      error
 }
 
@@ -501,6 +507,15 @@ func linkStreamFrame(frame map[string]string, hasEvent, hasID bool, pub ed25519.
 			return linkStreamMsg{err: linkRefuse("the hub sent a prompt this machine cannot accept")}
 		}
 		return linkStreamMsg{prompt: &prompt, streamID: prompt.StreamID}
+	case "reference":
+		var ref LinkReference
+		if err := LinkDecodePayload(env, &ref); err != nil {
+			return linkStreamMsg{err: linkRefuse("the hub sent a reference this machine cannot read")}
+		}
+		if err := ref.Valid(); err != nil {
+			return linkStreamMsg{err: linkRefuse("the hub sent a reference this machine cannot accept")}
+		}
+		return linkStreamMsg{ref: &ref, streamID: ref.StreamID}
 	default:
 		return linkStreamMsg{err: linkRefuse("the hub sent a message type this machine does not use")}
 	}
@@ -1146,6 +1161,23 @@ func linkStreamSession(ctx context.Context, opts LinkStreamOptions) (LinkStreamR
 					report.Prompts++
 				}
 				report.Reason = "stream open"
+			case msg.ref != nil:
+				if streamID == "" || msg.streamID != streamID {
+					return report, linkRefuse("the hub sent a reference on a stream it has not opened")
+				}
+				if opts.Reference == nil {
+					return report, linkRefuse("the hub sent a reference but this machine has no reference handler")
+				}
+				acceptErr := opts.Reference(*msg.ref)
+				if err := linkStreamPostReferenceReceipt(sessionCtx, client, options, pub, *msg.ref, acceptErr); err != nil {
+					return report, err
+				}
+				if acceptErr != nil {
+					report.RefRefusals++
+				} else {
+					report.References++
+				}
+				report.Reason = "stream open"
 			case msg.answer != nil:
 				if streamID == "" || msg.streamID != streamID {
 					return report, linkRefuse("the hub answered on a stream it has not opened")
@@ -1236,6 +1268,8 @@ func LinkStreamLoop(ctx context.Context, opts LinkStreamOptions) (LinkStreamRepo
 		report.AnswerErrors += run.AnswerErrors
 		report.Prompts += run.Prompts
 		report.PromptRefusals += run.PromptRefusals
+		report.References += run.References
+		report.RefRefusals += run.RefRefusals
 		report.Summaries += run.Summaries
 		report.ProviderErrors += run.ProviderErrors
 		report.StreamID = run.StreamID

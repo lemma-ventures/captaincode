@@ -454,3 +454,35 @@ func TestRunLinkPairHubErrorMessage(t *testing.T) {
 		t.Fatalf("pair error %v", err)
 	}
 }
+
+func TestRunLinkReferencesMode(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	folder := t.TempDir()
+	out, err := linkCapture(t, func() error {
+		return runLink([]string{"add", folder, "--references", "run"})
+	})
+	if err != nil || !strings.Contains(out, "references run") {
+		t.Fatalf("add: %v %q", err, out)
+	}
+	folders, err := captaincode.LinkFolders()
+	if err != nil || len(folders) != 1 || folders[0].References != captaincode.LinkReferencesRun {
+		t.Fatalf("folders %+v %v", folders, err)
+	}
+	if _, err := linkCapture(t, func() error { return runLink([]string{"references", folder, "note"}) }); err != nil {
+		t.Fatal(err)
+	}
+	folders, _ = captaincode.LinkFolders()
+	if folders[0].References != captaincode.LinkReferencesNote {
+		t.Fatalf("folders %+v", folders)
+	}
+	out, err = linkCapture(t, func() error { return runLink([]string{"status"}) })
+	if err != nil || !strings.Contains(out, "refs:note") {
+		t.Fatalf("status: %v %q", err, out)
+	}
+	for _, bad := range [][]string{{"references", folder, "maybe"}, {"references", folder}, {"add", folder, "--references", "all"}, {"references", t.TempDir(), "run"}} {
+		if _, err := linkCapture(t, func() error { return runLink(bad) }); err == nil {
+			t.Fatalf("%v was accepted", bad)
+		}
+	}
+}

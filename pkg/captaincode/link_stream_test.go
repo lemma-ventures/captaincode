@@ -41,6 +41,9 @@ type streamHub struct {
 	sendKind        string // send one extra event of this kind after ready
 	answer          *LinkDecisionAnswer
 	prompt          *LinkPrompt
+	reference       *LinkReference
+	refStream       string // send the reference under this stream id instead
+	refAckKind      string // acknowledge a reference receipt with this type
 	repeatReady     bool   // send the ready frame twice under one id
 	eventMachine    string // sign stream events for another machine
 
@@ -52,6 +55,7 @@ type streamHub struct {
 	summaries []LinkTurnSummary
 	receipts  []string
 	promptAck []string
+	refAck    []string
 	current   string
 	seen      map[string]bool
 	seq       int64
@@ -256,6 +260,17 @@ func (h *streamHub) serveStream(w http.ResponseWriter, r *http.Request) {
 		}
 		flusher.Flush()
 	}
+	if h.reference != nil {
+		ref := *h.reference
+		ref.StreamID = streamID
+		if h.refStream != "" {
+			ref.StreamID = h.refStream
+		}
+		if _, err := io.WriteString(w, h.signedFrame("reference", ref)); err != nil {
+			return
+		}
+		flusher.Flush()
+	}
 	ticker := time.NewTicker(h.pingEvery)
 	defer ticker.Stop()
 	for {
@@ -313,6 +328,26 @@ func (h *streamHub) serveMessages(w http.ResponseWriter, r *http.Request) {
 		h.promptAck = append(h.promptAck, receipt.PromptID+":"+receipt.Status+":"+receipt.Code)
 		h.mu.Unlock()
 		h.writeEnvelope(w, http.StatusOK, h.sign("prompt.acknowledged", map[string]string{"prompt_id": receipt.PromptID, "status": receipt.Status}))
+		return
+	}
+	if e.Type == "reference.receipt" {
+		var receipt struct {
+			ReferenceID string `json:"reference_id"`
+			Status      string `json:"status"`
+			Code        string `json:"code"`
+		}
+		if LinkDecodePayload(e, &receipt) != nil || h.reference == nil || receipt.ReferenceID != h.reference.ReferenceID || (receipt.Status != "accepted" && receipt.Status != "refused") {
+			h.hubError(w, e.MachineID, http.StatusConflict)
+			return
+		}
+		h.mu.Lock()
+		h.refAck = append(h.refAck, receipt.ReferenceID+":"+receipt.Status+":"+receipt.Code)
+		ackKind := "reference.acknowledged"
+		if h.refAckKind != "" {
+			ackKind = h.refAckKind
+		}
+		h.mu.Unlock()
+		h.writeEnvelope(w, http.StatusOK, h.sign(ackKind, map[string]string{"reference_id": receipt.ReferenceID, "status": receipt.Status}))
 		return
 	}
 	if e.Type == "turn.summary" {
