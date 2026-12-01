@@ -66,6 +66,17 @@ func (b *brain) stopTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stopped := turn.Abort()
+	// The stop frees the session at once. A turn stopped while it still
+	// prepares (routing, compaction) has no worker to end, and it held the
+	// id until it reached the worker start and withdrew: on 2026-12-01 a
+	// prompt stopped 7s in kept its session for almost three minutes, and
+	// every prompt typed meanwhile got a 409. The stopped turn still
+	// withdraws on its own (runOne reads Interrupted); it no longer owns the id.
+	b.steers.mu.Lock()
+	if b.steers.turns[id] == turn {
+		delete(b.steers.turns, id)
+	}
+	b.steers.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "turn": id, "stopped": stopped})
 }
 
