@@ -73,6 +73,10 @@ func TestBenchPolicyBenchesFaultsThatDoNotHeal(t *testing.T) {
 	assert.Equal(t, time.Hour, d)
 	assert.Contains(t, why, "credentials")
 
+	d, why = benchPolicy(captaincode.LegStep, captaincode.ErrModelNotServed)
+	assert.Equal(t, 6*time.Hour, d, "a model the host does not serve is not an outage")
+	assert.Contains(t, why, "captain legs reopen step")
+
 	d, _ = benchPolicy(captaincode.LegKimi, captaincode.ErrProviderDown)
 	assert.Equal(t, 10*time.Minute, d, "an outage is transient: a short bench, not an hour")
 }

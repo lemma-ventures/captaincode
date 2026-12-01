@@ -1463,6 +1463,11 @@ func benchPolicy(leg captaincode.Leg, err error) (time.Duration, string) {
 		// Reopens when someone pays, not on a clock: off the ladder for the
 		// day, and the reason says what to do.
 		d, why = 24*time.Hour, "provider credits depleted - top up or subscribe, then `captain legs reopen <leg>`"
+	case errors.Is(err, captaincode.ErrModelNotServed):
+		// The host no longer serves the model, or the account enables no
+		// provider for it: that changes on someone's action, not in ten
+		// minutes. Off the ladder for six hours; the reason names the fix.
+		d, why = 6*time.Hour, "the provider does not serve this model - enable a provider for it or change the leg's model, then `captain legs reopen "+string(leg)+"`"
 	case errors.Is(err, captaincode.ErrProviderNotConfigured):
 		// Not a rejected key but an absent one: the serve resolves no model
 		// for this leg. Same hour-long bench, a reason that names the fix.

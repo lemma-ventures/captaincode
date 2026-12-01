@@ -324,6 +324,32 @@ func providerBillingError(msg string) bool {
 // the model's reliability stats - the model never ran.
 var ErrProviderNotConfigured = fmt.Errorf("%w: provider not configured", ErrProviderAuth)
 
+// ErrModelNotServed is a provider refusing the leg's model itself: Hugging
+// Face's router answered "The requested model 'stepfun-ai/Step-3.5-Flash' is
+// not supported by any provider you have enabled" (HTTP 400, not retryable)
+// and the /quality turn that auto had routed to step ended on it instead of
+// trying the next leg (2026-12-01). The model is gone from the host, or the
+// account enables no provider that serves it: no retry on the same leg
+// helps, and the task's next leg will. It wraps ErrProviderDown, so the task
+// reroutes and the leg is benched (for longer than an outage: this heals
+// when the host or the account changes, not in minutes).
+var ErrModelNotServed = fmt.Errorf("%w: model not served", ErrProviderDown)
+
+// modelNotServed spots a host refusing the model it was asked for.
+func modelNotServed(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, p := range []string{
+		"not supported by any provider", // Hugging Face router
+		"no endpoints found for",        // OpenRouter
+		"model_not_supported",
+	} {
+		if strings.Contains(m, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // providerNotConfigured spots a model the serve cannot resolve. Narrow on
 // purpose: only opencode's own resolution failure, never a provider's 404 for
 // some other resource.
@@ -1525,6 +1551,10 @@ func classifyOpencodeError(provider, model string, raw json.RawMessage, detail s
 	// 30 minutes.
 	case providerBillingError(full):
 		return fmt.Errorf("%s/%s: %w: %s", provider, model, ErrProviderBilling, truncateStr(e, 200))
+	// Before rate: the check is on the provider's own sentence, which can
+	// hold "rate" in a model or provider name.
+	case modelNotServed(e):
+		return fmt.Errorf("%s/%s: %w: %s", provider, model, ErrModelNotServed, cause)
 	case strings.Contains(e, "rate"), strings.Contains(e, "429"), strings.Contains(e, "quota"), strings.Contains(e, "usage limit"):
 		return ErrRateLimited
 	case providerAuthError(full):
