@@ -390,9 +390,13 @@ func (b *brain) unhandled(dir string, msgs []oaiMessage, pending []int) []int {
 	}
 	last := pending[len(pending)-1]
 	var out []int
-	for _, idx := range pending {
+	for k, idx := range pending {
 		if idx != last && b.wasHandled(promptKey(dir, msgs, idx)) {
 			fmt.Printf("captain brain: queue skips a prompt already run: %s\n", promptPeek(messageText(msgs[idx].Content)))
+			continue
+		}
+		if restatedLater(msgs, idx, pending[k+1:]) {
+			fmt.Printf("captain brain: queue skips a prompt a later one repeats: %s\n", promptPeek(messageText(msgs[idx].Content)))
 			continue
 		}
 		out = append(out, idx)
@@ -401,6 +405,37 @@ func (b *brain) unhandled(dir string, msgs []oaiMessage, pending []int) []int {
 		return nil
 	}
 	return out
+}
+
+// restatedLater reports whether a prompt queued after msgs[idx] repeats it:
+// the same prompt typed again, or a later one that quotes its task whole.
+// Only the later one runs. Live 2026-12-01: after a turn failed, the user
+// queued one slide request and then a prompt carrying both that request
+// and the failed one, and the queue ran the first request twice. A short
+// task ("continue", "yes") counts only when typed again exactly, and a /btw
+// note is never dropped: planQueue attaches it to its prompt.
+func restatedLater(msgs []oaiMessage, idx int, later []int) bool {
+	text := strings.TrimSpace(messageText(msgs[idx].Content))
+	if captaincode.IsQueueNote(text) {
+		return false
+	}
+	task := queueTaskText(stripLeadingDirectives(text))
+	for _, j := range later {
+		other := strings.TrimSpace(messageText(msgs[j].Content))
+		if captaincode.IsQueueNote(other) {
+			continue
+		}
+		if other == text || (len(task) >= 24 && strings.Contains(queueTaskText(other), task)) {
+			return true
+		}
+	}
+	return false
+}
+
+// queueTaskText normalizes a prompt for restatedLater: lower case, one space
+// between words, no closing punctuation.
+func queueTaskText(s string) string {
+	return strings.TrimRight(strings.ToLower(strings.Join(strings.Fields(s), " ")), " .!?;:")
 }
 
 // promptKey names a prompt by its place in the conversation: the folder,
