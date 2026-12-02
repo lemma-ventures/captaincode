@@ -91,6 +91,26 @@ func TestRerouteStillHappensForAnImmediateRateLimit(t *testing.T) {
 	assert.Contains(t, res.Text, "cursor did")
 }
 
+// Live 2026-12-01: auto routed a /quality turn to step, whose host no
+// longer served its model. The turn moves to the next leg.
+func TestRerouteHappensWhenTheHostDoesNotServeTheModel(t *testing.T) {
+	b := teamBrain()
+	b.allowed = map[captaincode.Leg]bool{captaincode.LegStep: true, captaincode.LegCursor: true}
+	var legs []captaincode.Leg
+	b.runWorkerFn = func(leg captaincode.Leg, brief string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
+		legs = append(legs, leg)
+		if leg == captaincode.LegStep {
+			return leg, captaincode.Result{}, fmt.Errorf("huggingface/stepfun-ai/Step-3.5-Flash: %w: not supported by any provider you have enabled", captaincode.ErrModelNotServed)
+		}
+		return leg, captaincode.Result{Text: "cursor applied the change", DurationMs: 30000}, nil
+	}
+	ran, res, err := b.runWorkerRerouted(defaultWorkspace(), captaincode.LegStep, "apply the changes to the deck", nil, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, captaincode.LegCursor, ran)
+	assert.Equal(t, []captaincode.Leg{captaincode.LegStep, captaincode.LegCursor}, legs)
+	assert.Contains(t, res.Text, "cursor applied")
+}
+
 // Frontier-bound work fails over to the OTHER frontier-class leg, not the
 // fast ladder: last night claude's closed window sent an architecture task
 // to cursor.

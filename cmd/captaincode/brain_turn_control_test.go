@@ -47,6 +47,30 @@ func TestTurnStopChatHeaderBindsAndReleasesWorker(t *testing.T) {
 	require.Empty(t, b.steers.turns)
 }
 
+// Live 2026-12-01: a prompt stopped 7s in, while it was still being
+// prepared, kept its session for almost three minutes and every prompt typed
+// meanwhile got a 409. A stop frees the session's id at once, and the
+// stopped turn still withdraws before its worker starts.
+func TestTurnStopFreesTheSessionAtOnce(t *testing.T) {
+	b := &brain{}
+	dir := t.TempDir()
+	s := b.steerOpen(dir)
+	defer b.steerClose(s)
+	require.True(t, b.bindTurn("ses_stopped_turn_01", s))
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/interrupt?turn=ses_stopped_turn_01&cwd="+url.QueryEscape(dir), strings.NewReader(`{"stop":true}`))
+	b.interruptHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.False(t, s.Interrupted().IsZero(), "the stopped turn withdraws when it reaches its worker")
+	next := b.steerOpen(dir)
+	defer b.steerClose(next)
+	require.True(t, b.bindTurn("ses_stopped_turn_01", next), "the next prompt binds the session")
+	b.steerClose(s) // the stopped turn ends later and must not unbind its successor
+	b.steers.mu.Lock()
+	defer b.steers.mu.Unlock()
+	require.Same(t, next, b.steers.turns["ses_stopped_turn_01"])
+}
+
 func TestTurnStopTerminatesSelectedProcess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires sleep")

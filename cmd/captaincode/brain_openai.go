@@ -379,6 +379,11 @@ func windowPrompt(prompt string, budget int) string {
 	return captaincode.CutHead(prompt, head) + marker + captaincode.CutTail(prompt, tail)
 }
 
+// streamHoldGrace is how long a streaming turn may prepare before holdOpen
+// sends its header: short of the TUI's 300s header timeout, long enough that
+// a quick refusal still gets its HTTP status.
+var streamHoldGrace = 20 * time.Second
+
 // chatCompletions runs captain's claude wrapper and returns an OpenAI-compatible
 // completion (SSE when stream=true - opencode's provider streams by default).
 func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -387,10 +392,14 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// (writeWorkerError), not written as a JSON body on top of it - that
 	// produced "superfluous WriteHeader" and a silent, empty turn (live
 	// 2026-09-09, a failed /team plan).
-	w = trackWriter(w)
+	tw := trackWriter(w)
+	w = tw
 	var req oaiChatReq
 	if !decode(w, r, &req) {
 		return
+	}
+	if req.Stream && r.Context().Value(noDedupeKey{}) == nil && r.Context().Value(queuedKey{}) == nil {
+		defer tw.holdOpen(streamHoldGrace)()
 	}
 	req.ws = workspaceOf(r)
 	if o, _ := r.Context().Value(originKey{}).(string); o != "" {
@@ -428,8 +437,20 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if id := r.Header.Get(turnHeader); id != "" && !req.internal {
 		req.ws.Steer = b.steerOpen(req.ws.Dir)
 		defer b.steerClose(req.ws.Steer)
-		if !b.bindTurn(id, req.ws.Steer) {
+		if !turnIDPattern.MatchString(id) {
 			writeErr(w, http.StatusConflict, "invalid or active turn identifier")
+			return
+		}
+		if !b.bindTurn(id, req.ws.Steer) {
+			// The session's previous request is still bound: the TUI lost it
+			// (a dropped connection, a header timeout) while its worker runs
+			// on. A 409 here was retried five times and shown as a bare
+			// "Conflict" (2026-12-01); an answer ends the retries and says
+			// what happened.
+			fmt.Printf("captain brain: turn %s is still running; refused a second request for it\n", promptPeek(id))
+			emit, _, finish := newCompletionWriter(w, req, "captain")
+			emit("[captain] This session's last turn is still running in the brain, but the TUI lost its connection to it. Nothing new was started. When it finishes, send your prompt again: the same prompt to a single worker gets that run's saved answer instead of a second run.")
+			finish()
 			return
 		}
 		req.turn = id
@@ -1208,9 +1229,15 @@ func escFrom(e *captaincode.EscalationOutcome, final captaincode.Leg) captaincod
 // never learns from an error string. Rate limits map to 429.
 // trackedWriter records whether anything has been written to the response,
 // so a late error can pick the right channel (HTTP status vs inline text).
+// Its writes are serialized so holdOpen's heartbeat can share the response.
 type trackedWriter struct {
 	http.ResponseWriter
 	committed atomic.Bool
+	mu        sync.Mutex
+	held      bool // holdOpen is running
+	early     bool // holdOpen sent the header: a later WriteHeader is a no-op
+	handled   bool // the handler wrote: the heartbeat stops
+	done      bool // the handler returned: nothing may touch the response
 }
 
 func trackWriter(w http.ResponseWriter) *trackedWriter {
@@ -1221,16 +1248,27 @@ func trackWriter(w http.ResponseWriter) *trackedWriter {
 }
 
 func (t *trackedWriter) WriteHeader(code int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.handled = true
+	if t.early {
+		return
+	}
 	t.committed.Store(true)
 	t.ResponseWriter.WriteHeader(code)
 }
 
 func (t *trackedWriter) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.handled = true
 	t.committed.Store(true)
 	return t.ResponseWriter.Write(p)
 }
 
 func (t *trackedWriter) Flush() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if f, ok := t.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
@@ -1238,6 +1276,79 @@ func (t *trackedWriter) Flush() {
 
 // Committed reports whether the header has gone out.
 func (t *trackedWriter) Committed() bool { return t.committed.Load() }
+
+// holdOpen keeps a streaming request alive while the brain prepares its
+// turn. Pruning, compaction, staging and routing all run before a path opens
+// its SSE writer, and the TUI drops a request whose response headers take
+// 300s: on 2026-12-01 a /frontier /codex-cli turn sat headerless for five
+// minutes, OpenCode retried it into the still-running turn (409) five times
+// and showed "Conflict" while the worker ran on unseen. After grace with
+// nothing written, the header goes out as an SSE stream and keepalive
+// comments follow until the handler writes. An error that comes later is
+// spoken into the stream (writeErr, writeWorkerError). The returned stop
+// must run before the handler returns.
+func (t *trackedWriter) holdOpen(grace time.Duration) (stop func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.held || t.handled || t.done {
+		return func() {}
+	}
+	t.held = true
+	quit := make(chan struct{})
+	go func() {
+		wait := time.NewTimer(grace)
+		defer wait.Stop()
+		select {
+		case <-quit:
+			return
+		case <-wait.C:
+		}
+		tick := time.NewTicker(sseKeepaliveEvery)
+		defer tick.Stop()
+		for {
+			t.mu.Lock()
+			if t.handled || t.done {
+				t.mu.Unlock()
+				return
+			}
+			if !t.early {
+				t.early = true
+				t.committed.Store(true)
+				t.ResponseWriter.Header().Set("Content-Type", "text/event-stream")
+				t.ResponseWriter.Header().Set("Cache-Control", "no-cache")
+				t.ResponseWriter.WriteHeader(http.StatusOK)
+			}
+			fmt.Fprint(t.ResponseWriter, ": keepalive\n\n")
+			if f, ok := t.ResponseWriter.(http.Flusher); ok {
+				f.Flush()
+			}
+			t.mu.Unlock()
+			select {
+			case <-quit:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		t.mu.Lock()
+		t.done = true
+		t.mu.Unlock()
+		close(quit)
+	})
+}
+
+// heldOnly reports whether w's stream was opened by holdOpen alone: the
+// handler never wrote, so nothing else will close the stream.
+func heldOnly(w http.ResponseWriter) bool {
+	tw, ok := w.(*trackedWriter)
+	if !ok {
+		return false
+	}
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	return tw.early && !tw.handled
+}
 
 // streamCommitted reports whether w is a tracked writer that already started
 // its response.
@@ -1261,6 +1372,26 @@ func writeInlineFailure(w http.ResponseWriter, text string) {
 	}
 }
 
+// speakIntoStream writes text into an already-open stream. When holdOpen
+// opened it and the handler never wrote, no finish() of the handler's will
+// close it, so this ends the turn too.
+func speakIntoStream(w http.ResponseWriter, text string) {
+	own := heldOnly(w)
+	writeInlineFailure(w, text)
+	if !own {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"id": fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()), "object": "chat.completion.chunk",
+		"created": time.Now().Unix(), "model": "captain",
+		"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
+	})
+	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", payload)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 func writeWorkerError(w http.ResponseWriter, leg captaincode.Leg, err error) {
 	if streamCommitted(w) {
 		hint := ""
@@ -1269,7 +1400,7 @@ func writeWorkerError(w http.ResponseWriter, leg captaincode.Leg, err error) {
 			// not in the 400 below - and the fix has to travel with it.
 			hint = "[captain] this conversation is too large for the " + string(leg) + " leg even after truncation - start a new session (/new) or switch to a larger-context model\n"
 		}
-		writeInlineFailure(w, fmt.Sprintf("\n[captain] %s failed: %s\n%s", leg, err.Error(), hint))
+		speakIntoStream(w, fmt.Sprintf("\n[captain] %s failed: %s\n%s", leg, err.Error(), hint))
 		return
 	}
 	code, etype := http.StatusBadGateway, "worker_error"
@@ -1332,6 +1463,11 @@ func benchPolicy(leg captaincode.Leg, err error) (time.Duration, string) {
 		// Reopens when someone pays, not on a clock: off the ladder for the
 		// day, and the reason says what to do.
 		d, why = 24*time.Hour, "provider credits depleted - top up or subscribe, then `captain legs reopen <leg>`"
+	case errors.Is(err, captaincode.ErrModelNotServed):
+		// The host no longer serves the model, or the account enables no
+		// provider for it: that changes on someone's action, not in ten
+		// minutes. Off the ladder for six hours; the reason names the fix.
+		d, why = 6*time.Hour, "the provider does not serve this model - enable a provider for it or change the leg's model, then `captain legs reopen "+string(leg)+"`"
 	case errors.Is(err, captaincode.ErrProviderNotConfigured):
 		// Not a rejected key but an absent one: the serve resolves no model
 		// for this leg. Same hour-long bench, a reason that names the fix.

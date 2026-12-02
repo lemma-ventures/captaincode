@@ -3419,6 +3419,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
+	// A turn whose stream is already open (holdOpen, or a writer that
+	// started) can only hear the error as text in that stream.
+	if streamCommitted(w) {
+		speakIntoStream(w, "\n[captain] "+msg+"\n")
+		return
+	}
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 

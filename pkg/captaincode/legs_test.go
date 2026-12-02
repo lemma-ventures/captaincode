@@ -1110,3 +1110,25 @@ func TestALocalServeThatDoesNotAnswerIsRetryable(t *testing.T) {
 	assert.Equal(t, CauseHarness, FailCause(err.Error()), "captain's own serve, not deepseek")
 	assert.False(t, localServeUnreachable(errors.New("dial tcp 203.0.113.9:443: connect: operation timed out")), "a provider's host is not ours")
 }
+
+// Live 2026-12-01: Hugging Face's router refused the step leg's model with
+// a non-retryable 400. Left unclassified, the turn ended on the raw error
+// instead of rerouting, and the leg stayed on the ladder.
+func TestModelNotServedIsClassified(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/session/ses_1/message" {
+			w.Write([]byte(`{"info":{"error":{"name":"APIError","data":{"message":"The requested model 'stepfun-ai/Step-3.5-Flash' is not supported by any provider you have enabled.","statusCode":400,"isRetryable":false,"responseHeaders":{"ratelimit":"x"}}},"tokens":{"total":0}},"parts":[]}`))
+			return
+		}
+		w.Write([]byte(`{"id":"ses_1"}`))
+	}))
+	defer srv.Close()
+
+	d := &OpencodeDispatcher{BaseURL: srv.URL, SessionID: "ses_1", Client: srv.Client(), Spawn: false}
+	_, err := d.Run(LegStep, "task")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrModelNotServed)
+	assert.ErrorIs(t, err, ErrProviderDown, "the task reroutes like any provider fault")
+	assert.NotErrorIs(t, err, ErrRateLimited)
+	assert.Contains(t, err.Error(), "not supported by any provider")
+}

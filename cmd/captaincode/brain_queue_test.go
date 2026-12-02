@@ -214,3 +214,52 @@ func TestTheDirectorOrdersAQueueAndAttachesItsNotes(t *testing.T) {
 	assert.Contains(t, runs[1], "five pain points are never revisited", "the note joins the review")
 	assert.Contains(t, text, "queue: order: 3 → 1 · note 2 joins 1 - the review reads the paper after the security change")
 }
+
+// Live 2026-12-01: a prompt queued and then restated inside a later queued
+// prompt ran twice. Only the later one runs; the same prompt typed twice
+// runs once; a short word is not "restated" by a longer prompt.
+func TestQueueRunsAPromptRestatedLaterOnce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	run := func(msgs []map[string]string) []string {
+		t.Helper()
+		b := teamBrain()
+		var mu sync.Mutex
+		var runs []string
+		b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
+			mu.Lock()
+			runs = append(runs, lastUserTurn(prompt))
+			mu.Unlock()
+			return leg, captaincode.Result{Text: "answer to " + lastUserTurn(prompt), DurationMs: 5}, nil
+		}
+		body, _ := json.Marshal(map[string]any{"model": "cursor", "stream": false, "messages": msgs})
+		rec := httptest.NewRecorder()
+		b.chatCompletions(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)))
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		mu.Lock()
+		defer mu.Unlock()
+		return runs
+	}
+	history := []map[string]string{
+		{"role": "user", "content": "/cursor build the deck"},
+		{"role": "assistant", "content": "built"},
+	}
+	with := func(prompts ...string) []map[string]string {
+		out := append([]map[string]string{}, history...)
+		for _, p := range prompts {
+			out = append(out, map[string]string{"role": "user", "content": p})
+		}
+		return out
+	}
+	runs := run(with(
+		"/cursor Move the related-work slide into the main slides after the problems",
+		"/cursor add the speaker notes. Also move the related-work slide into the main slides after the problems.",
+	))
+	require.Len(t, runs, 1)
+	assert.Contains(t, runs[0], "add the speaker notes")
+
+	assert.Equal(t, []string{"tidy the intro of the report", "publish it"},
+		run(with("/cursor tidy the intro of the report", "/cursor tidy the intro of the report", "/cursor publish it")))
+
+	assert.Equal(t, []string{"yes", "yes, and then publish the report"},
+		run(with("/cursor yes", "/cursor yes, and then publish the report")))
+}
