@@ -249,6 +249,7 @@ func (b *brain) linkStreamReady() (captaincode.LinkStreamReady, error) {
 			Cards:        b.linkDecisionCards,
 			Answer:       b.linkDecisionAnswer,
 			Prompt:       b.linkPromptAccept,
+			Reference:    b.linkReferenceAccept,
 			Summaries:    b.linkTurnSummaries,
 		},
 	}, nil

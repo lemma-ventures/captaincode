@@ -45,6 +45,9 @@ type inboxItem struct {
 	// session open in the folder. Origin says who sent it, from where.
 	Session string `json:"session,omitempty"`
 	Origin  string `json:"origin,omitempty"`
+	// Kind is "" for a sent prompt and "reference" for an item a hub
+	// routed here (brain_link_reference.go).
+	Kind string `json:"kind,omitempty"`
 	// Findings is what the injection screen saw (captaincode.ScanInjection);
 	// Dir is the folder a held item waits for.
 	Findings []captaincode.Finding `json:"findings,omitempty"`
@@ -348,9 +351,16 @@ func (ib *inbox) take(dir, session string) []inboxItem {
 			ib.items[dir] = append(ib.items[dir], it)
 			continue
 		}
-		if time.Since(it.At) < inboxTTL {
+		ttl := inboxTTL
+		if it.Kind == "reference" {
+			ttl = referenceTTL
+		}
+		if time.Since(it.At) < ttl {
 			if it.Presence != nil {
 				sqFinish(it.ID, "tui", "handed to the TUI")
+			}
+			if it.Kind == "reference" {
+				go refStoreSetState(it.ID, refStateDone)
 			}
 			it.handedAt, it.toTUI = time.Now(), true
 			fresh = append(fresh, it)
@@ -571,12 +581,18 @@ func (b *brain) inboxHeldHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		captaincode.AppendInjectionLog(captaincode.InjectionEvent{Channel: "inbox", Action: req.Action + "d", From: it.Origin, Dir: it.Dir, Findings: it.Findings, Detail: it.ID})
+		if it.Kind == "reference" {
+			refStoreSetState(it.ID, refStateDone)
+		}
 		if req.Action == "drop" {
 			fmt.Printf("captain brain: inbox - dropped held %s\n", it.ID)
 			writeJSON(w, 200, map[string]any{"ok": true, "dropped": it.ID})
 			return
 		}
 		text := it.Text + "\n\n- sent by " + orDash(it.Origin) + " · released by the user after the injection screen flagged: " + captaincode.FindingsLine(it.Findings)
+		if it.Kind == "reference" && len(it.Findings) == 0 {
+			text = it.Text + "\n\n- sent by " + orDash(it.Origin) + " · released by the user"
+		}
 		out := b.inbox.push(it.Dir, text, it.Leg, it.From, it.Session, orDash(it.Origin)+" (released by the user)")
 		fmt.Printf("captain brain: inbox - released held %s into %s\n", it.ID, filepath.Base(it.Dir))
 		writeJSON(w, 200, map[string]any{"ok": true, "released": out.ID, "dir": it.Dir})

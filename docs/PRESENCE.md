@@ -514,6 +514,63 @@ must not be described as complete containment of high-tier actions or a hard
 spending guarantee across all adapters. Those adapter boundaries need further
 work before such a guarantee can ship.
 
+## Hub references
+
+A hub can also route a **reference**: items it found for a linked folder (a
+paper, a page, an entry of a daily recap), as a signed `reference` event on
+the stream. A reference carries no passkey assertion, so it is never the
+owner's words and never typed trust. Its payload:
+
+```json
+{"stream_id":"...","reference_id":"...","folder":"<presence label>","kind":"relevant|watch",
+ "subject":"...","origin":"email via relay","received_at":1796000000,
+ "items":[{"title":"...","url":"https://...","gist":"...","why":"...","first_step":"..."}]}
+```
+
+The brain decodes it strictly (no unknown field, no trailing data) and checks
+the bounds: 1 to 20 items; subject and title single-line, at most 200 bytes;
+gist 1,500, why 800 and first step 500 bytes, newlines allowed; an optional
+absolute `http(s)` URL of at most 2,048 bytes without user information; no
+control characters; and the payload JSON at most 46 KiB, so the signed
+envelope fits 64 KiB. It accepts a reference only on the stream the hub
+opened, with the stream's one-time message ids, then answers with
+`reference.receipt` `{reference_id, status: accepted|refused, code}`, and the
+hub with a signed `reference.acknowledged` `{reference_id, status}`.
+
+The folder must be linked. Each linked folder has a references mode
+(`captain link references <dir> off|note|run`, or `captain link add <dir>
+--references ...`), stored by folder root, so a folder linked through its
+presence label has one too:
+
+| Mode | What the brain does |
+|---|---|
+| `off` | Refuses it: `references_off`. |
+| `note` (default) | Holds it for the owner (`captain inbox`, the TUI's held list). `captain inbox release` starts it as a turn. |
+| `run` | Queues it for the folder's open TUI, which submits it as a turn. It waits up to seven days for a TUI and does not spend the sent-prompt quota. |
+
+The turn text is a fixed preamble the brain writes (for `relevant`: judge what
+matters here and record it; for `watch`: analyse each item and record what to
+keep), then the items as fenced data under a backtick fence longer than any in
+the data. The injection patterns read the items and the hidden-character
+sanitizer cleans them; a high finding or a closed inbox holds the reference
+whatever the mode, and the model judge reads a queued one before the TUI
+gets it, like a sent prompt. The turn is a sent turn with the sent-turn
+policy and jail. Because the jail keeps it away from the decision register, it
+proposes owner decisions by writing JSON files to
+`.captaincode/proposed-decisions/` in the folder (title, question, context,
+options, recommend, why, record; strict, 16 KiB each). Once a minute the brain
+posts those from folders that received a reference in the last seven days, at
+most 20 per folder a day, with a note in the context that a reference turn
+proposed it; a posted file moves to `posted/`, a refused one to `refused/`
+with the reason beside it.
+
+Accepted references are kept in `~/.captaincode/link-references.json` (mode
+0600, at most 500, finished ones dropped first). An exact redelivery, on any
+stream, is accepted again without a second item; the same id with different
+content is refused with `reference_conflict`. A held or queued reference
+survives a brain restart. Other refusal codes: `unknown_folder`,
+`folder_not_linked`, `invalid_reference`.
+
 ## Hub carriage
 
 A future hub `prompt` message carries the entire signed request unchanged:

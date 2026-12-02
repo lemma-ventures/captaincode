@@ -423,7 +423,10 @@ func TestProgressCutsAFrozenRunAndKeepsABusyOne(t *testing.T) {
 	ctx2, cancel2, prog2, capped2 := progressCtx(10*time.Millisecond, 0)
 	defer cancel2()
 	prog2.watch(busy.Process.Pid, "claude", nil)
-	prog2.setFrozen(20 * time.Millisecond)
+	// Linux counts CPU time in 10 ms ticks: inside a 20 ms window a busy
+	// process can show none (main's CI failed on that, November 2026), so the
+	// busy case gets a window well above the tick.
+	prog2.setFrozen(300 * time.Millisecond)
 	prog2.toolStart()
 	select {
 	case <-ctx2.Done():
