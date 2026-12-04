@@ -272,6 +272,7 @@ func (b *brain) signedQueueLoop(done <-chan struct{}) {
 		case <-t.C:
 		}
 		b.signedQueueStep()
+		b.referenceHeadlessStep()
 	}
 }
 

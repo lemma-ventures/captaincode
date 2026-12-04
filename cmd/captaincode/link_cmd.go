@@ -36,7 +36,7 @@ func linkTerminal() error {
 	return nil
 }
 
-const linkUsage = "usage: captain link add <dir> [--queue] [--references off|note|run] | references <dir> off|note|run | references --default off|note|run | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
+const linkUsage = "usage: captain link add <dir> [--queue] [--references off|note|run|auto] | references <dir> off|note|run|auto | references --default off|note|run|auto | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
 
 func runLink(args []string) error {
 	if len(args) == 0 {
@@ -62,23 +62,23 @@ func runLink(args []string) error {
 				if !ok {
 					i++
 					if i >= len(rest) {
-						return fmt.Errorf("usage: captain link add <dir> --references off|note|run")
+						return fmt.Errorf("usage: captain link add <dir> --references off|note|run|auto")
 					}
 					value = rest[i]
 				}
 				if !captaincode.LinkReferencesValid(value) {
-					return fmt.Errorf("usage: captain link add <dir> --references off|note|run")
+					return fmt.Errorf("usage: captain link add <dir> --references off|note|run|auto")
 				}
 				references = value
 				continue
 			}
 			if strings.HasPrefix(arg, "-") && arg != "-" {
-				return fmt.Errorf("usage: captain link add <dir> [--queue] [--references off|note|run] (unknown flag %s)", arg)
+				return fmt.Errorf("usage: captain link add <dir> [--queue] [--references off|note|run|auto] (unknown flag %s)", arg)
 			}
 			dirs = append(dirs, arg)
 		}
 		if len(dirs) != 1 {
-			return fmt.Errorf("usage: captain link add <dir> [--queue] [--references off|note|run]")
+			return fmt.Errorf("usage: captain link add <dir> [--queue] [--references off|note|run|auto]")
 		}
 		mode := captaincode.LinkModeActive
 		if queue {
@@ -108,7 +108,7 @@ func runLink(args []string) error {
 			return linkReferencesDefault(strings.TrimPrefix(args[1], "--default="))
 		}
 		if len(args) != 3 || !captaincode.LinkReferencesValid(args[2]) {
-			return fmt.Errorf("usage: captain link references <dir> off|note|run | references --default off|note|run")
+			return fmt.Errorf("usage: captain link references <dir> off|note|run|auto | references --default off|note|run|auto")
 		}
 		folder, err := captaincode.LinkSetReferences(args[1], args[2])
 		if err != nil {
@@ -119,6 +119,8 @@ func runLink(args []string) error {
 			fmt.Printf("%s refuses references from the hub\n", filepath.Base(folder.Root))
 		case captaincode.LinkReferencesRun:
 			fmt.Printf("%s queues each reference as a turn for its open TUI (held when the injection screen flags it)\n", filepath.Base(folder.Root))
+		case captaincode.LinkReferencesAuto:
+			fmt.Printf("%s queues each reference for its open TUI, and runs it here as a sent turn when no TUI takes it (held when the injection screen flags it)\n", filepath.Base(folder.Root))
 		default:
 			fmt.Printf("%s holds each reference for you (captain inbox release starts it)\n", filepath.Base(folder.Root))
 		}
@@ -234,7 +236,7 @@ func runLink(args []string) error {
 // folder without its own, including folders linked later.
 func linkReferencesDefault(mode string) error {
 	if !captaincode.LinkReferencesValid(mode) {
-		return fmt.Errorf("usage: captain link references --default off|note|run")
+		return fmt.Errorf("usage: captain link references --default off|note|run|auto")
 	}
 	if err := captaincode.LinkSetReferencesDefault(mode); err != nil {
 		return err
@@ -244,6 +246,8 @@ func linkReferencesDefault(mode string) error {
 		fmt.Println("linked folders without their own mode refuse references from the hub, folders linked later too")
 	case captaincode.LinkReferencesRun:
 		fmt.Println("linked folders without their own mode queue each reference as a turn for their open TUI, folders linked later too")
+	case captaincode.LinkReferencesAuto:
+		fmt.Println("linked folders without their own mode queue each reference for their open TUI, or run it here when none takes it, folders linked later too")
 	default:
 		fmt.Println("linked folders without their own mode hold each reference for you, folders linked later too")
 	}

@@ -303,6 +303,30 @@ func (ib *inbox) notePresenceTurn(dir, text string) (string, bool, *pres.Grant) 
 	return "", false, nil
 }
 
+// refClaim takes a queued reference out of the inbox for the brain to run
+// itself (references auto), and lists it as handed, so the turn the brain
+// starts with its text is a sent turn from the reference's origin
+// (notePresenceTurn). false when a TUI took it first, or the judge still
+// reads it.
+func (ib *inbox) refClaim(dir, id string) (inboxItem, bool) {
+	dir = filepath.Clean(dir)
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
+	for i, it := range ib.items[dir] {
+		if it.ID != id || it.Kind != "reference" || it.Screening {
+			continue
+		}
+		ib.items[dir] = append(ib.items[dir][:i:i], ib.items[dir][i+1:]...)
+		it.handedAt = time.Now()
+		if ib.handed == nil {
+			ib.handed = map[string][]inboxItem{}
+		}
+		ib.handed[dir] = append(ib.handed[dir], it)
+		return it, true
+	}
+	return inboxItem{}, false
+}
+
 const inboxTTL = 24 * time.Hour
 
 func (ib *inbox) push(dir, text, leg, from, session, origin string) inboxItem {

@@ -11,6 +11,9 @@ package main
 //	off   refused (references_off)
 //	note  held for the owner (the default): `captain inbox release` starts it
 //	run   queued for the folder's open TUI, which submits it as a turn
+//	auto  as run; when no TUI takes it within referenceHeadlessAfter and none
+//	      is open on the folder, the brain runs it itself as a sent turn from
+//	      the reference's origin, under the sent-turn policy (sentpolicy.go)
 //
 // Either way the injection patterns and the model judge read it first, and a
 // flagged reference is held whatever the mode. A run reference does not spend
@@ -20,10 +23,13 @@ package main
 // held or queued reference survives a brain restart.
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,6 +43,10 @@ import (
 
 // referenceTTL is how long a run reference waits for a TUI to open.
 const referenceTTL = 7 * 24 * time.Hour
+
+// referenceHeadlessAfter is how long an auto reference waits for a TUI
+// before the brain runs it itself.
+const referenceHeadlessAfter = 10 * time.Minute
 
 // refStoreLimit bounds the remembered references; finished ones go first.
 const refStoreLimit = 500
@@ -494,4 +504,78 @@ func (b *brain) referenceProposalLoop(done <-chan struct{}) {
 			b.sweepReferenceProposals()
 		}
 	}
+}
+
+// referenceHeadlessStep runs the auto references no TUI took: older than
+// referenceHeadlessAfter, no TUI open on the folder, and the folder not busy
+// with another queued prompt. One per folder at a time.
+func (b *brain) referenceHeadlessStep() {
+	refStoreMu.Lock()
+	entries := refStoreRead()
+	refStoreMu.Unlock()
+	for _, e := range entries {
+		if e.Mode != captaincode.LinkReferencesAuto || e.State != refStateQueued {
+			continue
+		}
+		age := time.Since(e.At)
+		if age < referenceHeadlessAfter || age >= referenceTTL {
+			continue
+		}
+		if b.inbox.sqTUIOpen(e.Dir) || b.sqFolderBusy(e.Dir, false) {
+			continue
+		}
+		it, ok := b.inbox.refClaim(e.Dir, e.InboxID)
+		if !ok {
+			continue
+		}
+		refStoreSetState(e.InboxID, refStateDone)
+		sqMarkRunning(e.Dir, true)
+		fmt.Printf("captain link: no TUI took reference %s in %s; running it here as a sent turn\n", e.ReferenceID, filepath.Base(e.Dir))
+		b.pushActivity(activity{Dir: e.Dir, Kind: "route", Leg: "inbox", Model: "reference",
+			Text: "no TUI open: running a reference from the hub here, as a sent turn"})
+		go b.runReferenceHeadless(e, it)
+	}
+}
+
+// runReferenceHeadless runs one claimed reference as a turn in its folder.
+// The text is the handed item's own, so chatCompletions finds it on the
+// handed list and runs it as a sent turn from the reference's origin. A run
+// that fails puts the reference back on hold for the owner.
+func (b *brain) runReferenceHeadless(e refEntry, it inboxItem) {
+	defer sqMarkRunning(e.Dir, false)
+	fail := func(why string) {
+		refStoreSetState(e.InboxID, refStateHeld)
+		b.inbox.hold(inboxItem{ID: e.InboxID, Kind: "reference", Text: e.Text, At: e.At, Origin: e.Origin, Findings: e.Findings, Dir: e.Dir})
+		fmt.Printf("captain link: reference %s in %s failed, held for the owner: %s\n", e.ReferenceID, filepath.Base(e.Dir), why)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			fail(fmt.Sprint(r))
+		}
+	}()
+	body, _ := json.Marshal(map[string]any{"model": modelForTask(it.Text, "auto"),
+		"messages": []map[string]string{{"role": "user", "content": it.Text}}})
+	ctx := b.life
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(workspaceHeader, e.Dir)
+	rec := &captureWriter{}
+	if b.referenceRunFn != nil {
+		b.referenceRunFn(rec, r)
+	} else {
+		b.chatCompletions(rec, r)
+	}
+	text, errText := rec.answer()
+	if errText != "" || rec.status >= 400 || strings.TrimSpace(text) == "" {
+		fail(promptPeek(errText))
+		return
+	}
+	fmt.Printf("captain link: ran reference %s in %s: %s\n", e.ReferenceID, filepath.Base(e.Dir), promptPeek(text))
 }

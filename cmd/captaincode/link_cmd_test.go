@@ -518,3 +518,23 @@ func TestRunLinkReferencesDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestRunLinkReferencesAuto(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	folder := t.TempDir()
+	if _, err := linkCapture(t, func() error { return runLink([]string{"add", folder, "--references", "auto"}) }); err != nil {
+		t.Fatal(err)
+	}
+	out, err := linkCapture(t, func() error { return runLink([]string{"references", folder, "auto"}) })
+	if err != nil || !strings.Contains(out, "runs it here as a sent turn") {
+		t.Fatalf("references auto: %v %q", err, out)
+	}
+	if _, err := linkCapture(t, func() error { return runLink([]string{"references", "--default", "auto"}) }); err != nil {
+		t.Fatal(err)
+	}
+	out, err = linkCapture(t, func() error { return runLink([]string{"status"}) })
+	if err != nil || !strings.Contains(out, "refs:auto") || !strings.Contains(out, "references default: auto") {
+		t.Fatalf("status: %v %q", err, out)
+	}
+}
