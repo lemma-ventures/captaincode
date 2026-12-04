@@ -202,10 +202,15 @@ type linkState struct {
 	// (link_auto.go): "" (off), "queue" or "active". Only a person at a
 	// terminal can set it.
 	Auto string `json:"auto,omitempty"`
-	// References maps a folder root to its references mode when it is not
-	// the default (note). It is omitted while empty, so a registry that
-	// never changed a mode reads as it was written.
+	// References maps a folder root to the references mode set for it one
+	// by one. It is omitted while empty, so a registry that never changed a
+	// mode reads as it was written.
 	References map[string]string `json:"references,omitempty"`
+	// ReferencesDefault is the references mode of every linked folder
+	// without its own: "" (note), "off" or "run". A folder linked later,
+	// one by one or automatically, starts in it, so the owner sets the
+	// machine once instead of every new folder. Only a terminal sets it.
+	ReferencesDefault string `json:"references_default,omitempty"`
 }
 
 // LinkCanonicalRoot resolves a folder to the path the registry stores: fully
@@ -368,14 +373,51 @@ func LinkFolders() ([]LinkFolder, error) {
 			}
 		}
 	}
+	def := state.referencesDefault()
 	for i := range out {
-		out[i].References = LinkReferencesNote
+		out[i].References = def
 		if mode, ok := state.References[out[i].Root]; ok && LinkReferencesValid(mode) {
 			out[i].References = mode
 		}
 	}
 	sortLinkFolders(out)
 	return out, nil
+}
+
+// referencesDefault is the machine's references mode for a folder without
+// its own: note unless the owner set another.
+func (s linkState) referencesDefault() string {
+	if s.ReferencesDefault != "" && LinkReferencesValid(s.ReferencesDefault) {
+		return s.ReferencesDefault
+	}
+	return LinkReferencesNote
+}
+
+// LinkReferencesDefault is the references mode a linked folder without its
+// own mode takes.
+func LinkReferencesDefault() (string, error) {
+	state, err := linkRead()
+	if err != nil {
+		return "", err
+	}
+	return state.referencesDefault(), nil
+}
+
+// LinkSetReferencesDefault sets the references mode of every linked folder
+// without its own, now and for folders linked later. A folder whose mode was
+// set one by one keeps it. Note, the built-in default, is not written.
+func LinkSetReferencesDefault(mode string) error {
+	if !LinkReferencesValid(mode) {
+		return fmt.Errorf("references mode must be %q, %q or %q", LinkReferencesOff, LinkReferencesNote, LinkReferencesRun)
+	}
+	_, err := linkUpdate(true, func(s *linkState) error {
+		s.ReferencesDefault = ""
+		if mode != LinkReferencesNote {
+			s.ReferencesDefault = mode
+		}
+		return nil
+	})
+	return err
 }
 
 // LinkSetReferences sets what the brain does with references for one linked
@@ -403,17 +445,13 @@ func LinkSetReferences(dir, mode string) (LinkFolder, error) {
 		return LinkFolder{}, fmt.Errorf("folder is not linked")
 	}
 	_, err = linkUpdate(true, func(s *linkState) error {
-		if mode == LinkReferencesNote {
-			delete(s.References, root)
-		} else {
-			if s.References == nil {
-				s.References = map[string]string{}
-			}
-			s.References[root] = mode
+		// A folder's own mode is kept even when it equals the default, note
+		// under the built-in default included, so a later change of the
+		// default does not move it.
+		if s.References == nil {
+			s.References = map[string]string{}
 		}
-		if len(s.References) == 0 {
-			s.References = nil
-		}
+		s.References[root] = mode
 		return nil
 	})
 	if err != nil {

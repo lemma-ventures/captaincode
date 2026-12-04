@@ -605,7 +605,9 @@ func BenchmarkLinkVerify(b *testing.B) {
 	}
 }
 
-func TestLinkReferencesModeIsStoredByRootAndOmittedAtTheDefault(t *testing.T) {
+// A folder's mode is stored by its root; an explicit note is stored too, so
+// a later references default does not move it (LinkSetReferencesDefault).
+func TestLinkReferencesModeIsStoredByRoot(t *testing.T) {
 	linkConfig(t)
 	folder := t.TempDir()
 	if _, err := LinkSetReferences(folder, LinkReferencesRun); err == nil {
@@ -634,11 +636,105 @@ func TestLinkReferencesModeIsStoredByRootAndOmittedAtTheDefault(t *testing.T) {
 	if _, err := LinkSetReferences(folder, LinkReferencesNote); err != nil {
 		t.Fatal(err)
 	}
+	folders, _ = LinkFolders()
+	if folders[0].References != LinkReferencesNote {
+		t.Fatalf("note was not set: %+v", folders)
+	}
+	raw, err := os.ReadFile(LinkStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"note"`) {
+		t.Fatalf("an explicit note was not kept: %s", raw)
+	}
+}
+
+// A references default set once covers every linked folder without its own
+// mode, folders linked later included. A folder set one by one keeps its
+// mode when the default changes, note set under the built-in default too.
+func TestLinkReferencesDefaultCoversFoldersWithoutTheirOwn(t *testing.T) {
+	linkConfig(t)
+	first, second, later, noted := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second, noted} {
+		if _, err := LinkAdd(dir, LinkModeQueue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := LinkSetReferences(noted, LinkReferencesNote); err != nil {
+		t.Fatal(err)
+	}
+	if def, err := LinkReferencesDefault(); err != nil || def != LinkReferencesNote {
+		t.Fatalf("built-in default %q %v", def, err)
+	}
+	if err := LinkSetReferencesDefault("everything"); err == nil {
+		t.Fatal("an unknown default was stored")
+	}
+	if _, err := LinkSetReferences(second, LinkReferencesOff); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkSetReferencesDefault(LinkReferencesRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LinkAdd(later, LinkModeQueue); err != nil {
+		t.Fatal(err)
+	}
+	modes := linkModesByRoot(t)
+	want := map[string]string{first: LinkReferencesRun, second: LinkReferencesOff, later: LinkReferencesRun, noted: LinkReferencesNote}
+	for dir, mode := range want {
+		root, _ := LinkCanonicalRoot(dir)
+		if modes[root] != mode {
+			t.Fatalf("%s: %q, want %q (%v)", dir, modes[root], mode, modes)
+		}
+	}
+	// A folder set to note one by one stays note under a run default, and
+	// keeps it when the default changes again.
+	if _, err := LinkSetReferences(first, LinkReferencesNote); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkSetReferencesDefault(LinkReferencesOff); err != nil {
+		t.Fatal(err)
+	}
+	modes = linkModesByRoot(t)
+	root, _ := LinkCanonicalRoot(first)
+	if modes[root] != LinkReferencesNote {
+		t.Fatalf("a folder's own note moved with the default: %v", modes)
+	}
+	laterRoot, _ := LinkCanonicalRoot(later)
+	if modes[laterRoot] != LinkReferencesOff {
+		t.Fatalf("a folder without its own mode did not follow the default: %v", modes)
+	}
+}
+
+func TestLinkReferencesDefaultNoteIsNotWritten(t *testing.T) {
+	linkConfig(t)
+	folder := t.TempDir()
+	if _, err := LinkAdd(folder, LinkModeQueue); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkSetReferencesDefault(LinkReferencesRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkSetReferencesDefault(LinkReferencesNote); err != nil {
+		t.Fatal(err)
+	}
 	raw, err := os.ReadFile(LinkStatePath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "references") {
-		t.Fatalf("the default mode was written: %s", raw)
+		t.Fatalf("the built-in default was written: %s", raw)
 	}
+}
+
+func linkModesByRoot(t *testing.T) map[string]string {
+	t.Helper()
+	folders, err := LinkFolders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range folders {
+		out[f.Root] = f.References
+	}
+	return out
 }

@@ -486,3 +486,35 @@ func TestRunLinkReferencesMode(t *testing.T) {
 		}
 	}
 }
+
+func TestRunLinkReferencesDefault(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	folder := t.TempDir()
+	if _, err := linkCapture(t, func() error { return runLink([]string{"add", folder}) }); err != nil {
+		t.Fatal(err)
+	}
+	out, err := linkCapture(t, func() error { return runLink([]string{"references", "--default", "run"}) })
+	if err != nil || !strings.Contains(out, "folders linked later too") {
+		t.Fatalf("default: %v %q", err, out)
+	}
+	folders, err := captaincode.LinkFolders()
+	if err != nil || folders[0].References != captaincode.LinkReferencesRun {
+		t.Fatalf("folders %+v %v", folders, err)
+	}
+	out, err = linkCapture(t, func() error { return runLink([]string{"status"}) })
+	if err != nil || !strings.Contains(out, "references default: run") || !strings.Contains(out, "refs:run") {
+		t.Fatalf("status: %v %q", err, out)
+	}
+	if _, err := linkCapture(t, func() error { return runLink([]string{"references", "--default=off"}) }); err != nil {
+		t.Fatal(err)
+	}
+	if def, _ := captaincode.LinkReferencesDefault(); def != captaincode.LinkReferencesOff {
+		t.Fatalf("--default= form: %q", def)
+	}
+	for _, bad := range [][]string{{"references", "--default", "maybe"}, {"references", "--default"}, {"references", "--default=all"}} {
+		if _, err := linkCapture(t, func() error { return runLink(bad) }); err == nil {
+			t.Fatalf("%v was accepted", bad)
+		}
+	}
+}
