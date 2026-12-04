@@ -605,7 +605,9 @@ func BenchmarkLinkVerify(b *testing.B) {
 	}
 }
 
-func TestLinkReferencesModeIsStoredByRootAndOmittedAtTheDefault(t *testing.T) {
+// A folder's mode is stored by its root; an explicit note is stored too, so
+// a later references default does not move it (LinkSetReferencesDefault).
+func TestLinkReferencesModeIsStoredByRoot(t *testing.T) {
 	linkConfig(t)
 	folder := t.TempDir()
 	if _, err := LinkSetReferences(folder, LinkReferencesRun); err == nil {
@@ -634,26 +636,32 @@ func TestLinkReferencesModeIsStoredByRootAndOmittedAtTheDefault(t *testing.T) {
 	if _, err := LinkSetReferences(folder, LinkReferencesNote); err != nil {
 		t.Fatal(err)
 	}
+	folders, _ = LinkFolders()
+	if folders[0].References != LinkReferencesNote {
+		t.Fatalf("note was not set: %+v", folders)
+	}
 	raw, err := os.ReadFile(LinkStatePath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "references") {
-		t.Fatalf("the default mode was written: %s", raw)
+	if !strings.Contains(string(raw), `"note"`) {
+		t.Fatalf("an explicit note was not kept: %s", raw)
 	}
 }
 
 // A references default set once covers every linked folder without its own
 // mode, folders linked later included. A folder set one by one keeps its
-// mode when the default changes, and note under the built-in default is
-// still not written.
+// mode when the default changes, note set under the built-in default too.
 func TestLinkReferencesDefaultCoversFoldersWithoutTheirOwn(t *testing.T) {
 	linkConfig(t)
-	first, second, later := t.TempDir(), t.TempDir(), t.TempDir()
-	for _, dir := range []string{first, second} {
+	first, second, later, noted := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second, noted} {
 		if _, err := LinkAdd(dir, LinkModeQueue); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := LinkSetReferences(noted, LinkReferencesNote); err != nil {
+		t.Fatal(err)
 	}
 	if def, err := LinkReferencesDefault(); err != nil || def != LinkReferencesNote {
 		t.Fatalf("built-in default %q %v", def, err)
@@ -671,7 +679,7 @@ func TestLinkReferencesDefaultCoversFoldersWithoutTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	modes := linkModesByRoot(t)
-	want := map[string]string{first: LinkReferencesRun, second: LinkReferencesOff, later: LinkReferencesRun}
+	want := map[string]string{first: LinkReferencesRun, second: LinkReferencesOff, later: LinkReferencesRun, noted: LinkReferencesNote}
 	for dir, mode := range want {
 		root, _ := LinkCanonicalRoot(dir)
 		if modes[root] != mode {

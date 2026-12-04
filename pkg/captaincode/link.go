@@ -452,20 +452,13 @@ func LinkSetReferences(dir, mode string) (LinkFolder, error) {
 		return LinkFolder{}, fmt.Errorf("folder is not linked")
 	}
 	_, err = linkUpdate(true, func(s *linkState) error {
-		// A folder's own mode is kept even when it equals the default, so a
-		// later change of the default does not move it. Only note under the
-		// built-in default is left unwritten, as before the default existed.
-		if mode == LinkReferencesNote && s.referencesDefault() == LinkReferencesNote {
-			delete(s.References, root)
-		} else {
-			if s.References == nil {
-				s.References = map[string]string{}
-			}
-			s.References[root] = mode
+		// A folder's own mode is kept even when it equals the default, note
+		// under the built-in default included, so a later change of the
+		// default does not move it.
+		if s.References == nil {
+			s.References = map[string]string{}
 		}
-		if len(s.References) == 0 {
-			s.References = nil
-		}
+		s.References[root] = mode
 		return nil
 	})
 	if err != nil {
