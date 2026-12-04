@@ -430,12 +430,17 @@ var httpConns atomic.Int64
 const httpConnWarn = 512
 
 type brain struct {
-	mu      watchedMutex // serialize ledger reads/writes and director calls (brain_lockwatch.go)
-	mgr     captaincode.Manager
-	ledger  *captaincode.Ledger
-	last    *lastRoute               // most recent routing decision (for visible confirmation)
-	lastBy  map[string]*lastRoute    // …and per workspace, for each TUI's own sidebar
-	allowed map[captaincode.Leg]bool // CAPTAIN_LEGS allowlist (empty = all runnable)
+	mu     watchedMutex // serialize ledger reads/writes and director calls (brain_lockwatch.go)
+	mgr    captaincode.Manager
+	ledger *captaincode.Ledger
+	last   *lastRoute            // most recent routing decision (for visible confirmation)
+	lastBy map[string]*lastRoute // …and per workspace, for each TUI's own sidebar
+	// activeAt is when each workspace last routed a prompt, for the link
+	// presence's last_active (brain_link_stream.go). Its own lock: presence
+	// reads it without taking b.mu.
+	activeMu sync.Mutex
+	activeAt map[string]time.Time
+	allowed  map[captaincode.Leg]bool // CAPTAIN_LEGS allowlist (empty = all runnable)
 
 	// planFn stubs Manager.Plan in tests; nil → real director call.
 	planFn func(task string, class captaincode.Class, prefer string, open []captaincode.Leg, stats map[captaincode.Leg]captaincode.LegStats, teams map[string]captaincode.TeamStat, allowFanOut bool) (captaincode.Plan, error)
@@ -3394,6 +3399,38 @@ func (b *brain) rememberLast(dir string, prev *lastRoute) {
 		b.lastBy = map[string]*lastRoute{}
 	}
 	b.lastBy[dir] = b.last
+	b.markActive(dir, time.Now())
+}
+
+// markActive records that a TUI in dir routed a prompt at t.
+func (b *brain) markActive(dir string, t time.Time) {
+	if dir == "" {
+		return
+	}
+	b.activeMu.Lock()
+	defer b.activeMu.Unlock()
+	if b.activeAt == nil {
+		b.activeAt = map[string]time.Time{}
+	}
+	b.activeAt[filepath.Clean(dir)] = t
+}
+
+// lastActive is the latest prompt routed from root or a folder inside it,
+// in unix seconds rounded down to the minute; 0 when there was none.
+func (b *brain) lastActive(root string) int64 {
+	root = filepath.Clean(root)
+	b.activeMu.Lock()
+	defer b.activeMu.Unlock()
+	var latest time.Time
+	for dir, t := range b.activeAt {
+		if (dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))) && t.After(latest) {
+			latest = t
+		}
+	}
+	if latest.IsZero() {
+		return 0
+	}
+	return latest.Unix() / 60 * 60
 }
 
 // ── small http helpers ──
