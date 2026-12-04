@@ -2731,6 +2731,11 @@ func (b *brain) decideLegTriage(req routeReq) (routeResp, captaincode.TriageResu
 func (b *brain) decideLegWith(req routeReq, out *captaincode.TriageResult) (routeResp, *routeFail) {
 	// Registered first, so it runs last - after the mu defer below has let go.
 	defer b.rememberLast(req.ws.Dir, b.lastRoute())
+	// Activity is recorded for every routed prompt, a workflow's too, which
+	// returns before b.last moves (link presence: last_active).
+	if !req.planOnly {
+		defer b.markActive(req.ws.Dir, time.Now())
+	}
 	// Workflow control words ("/wf <english>", "/wf parse …", "/run wf_x")
 	// are handled by the wrapper, not by routing: short-circuit so they never
 	// pay for a director plan call (17-27s with claude directing) just to be
@@ -3399,31 +3404,40 @@ func (b *brain) rememberLast(dir string, prev *lastRoute) {
 		b.lastBy = map[string]*lastRoute{}
 	}
 	b.lastBy[dir] = b.last
-	b.markActive(dir, time.Now())
 }
 
-// markActive records that a TUI in dir routed a prompt at t.
+// markActive records that a TUI in dir routed a prompt at t, keyed by the
+// resolved path: linked roots are stored resolved, and a TUI opened through
+// a symlink is the same folder.
 func (b *brain) markActive(dir string, t time.Time) {
 	if dir == "" {
 		return
+	}
+	key := filepath.Clean(dir)
+	if real, err := filepath.EvalSymlinks(key); err == nil {
+		key = real
 	}
 	b.activeMu.Lock()
 	defer b.activeMu.Unlock()
 	if b.activeAt == nil {
 		b.activeAt = map[string]time.Time{}
 	}
-	b.activeAt[filepath.Clean(dir)] = t
+	b.activeAt[key] = t
 }
 
 // lastActive is the latest prompt routed from root or a folder inside it,
 // in unix seconds rounded down to the minute; 0 when there was none.
 func (b *brain) lastActive(root string) int64 {
 	root = filepath.Clean(root)
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
 	b.activeMu.Lock()
 	defer b.activeMu.Unlock()
 	var latest time.Time
 	for dir, t := range b.activeAt {
-		if (dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))) && t.After(latest) {
+		if (dir == root || strings.HasPrefix(dir, prefix)) && t.After(latest) {
 			latest = t
 		}
 	}

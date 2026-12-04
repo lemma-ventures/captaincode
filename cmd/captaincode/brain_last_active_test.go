@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,5 +24,31 @@ func TestBrainLastActive(t *testing.T) {
 	b.markActive("", at.Add(3*time.Hour))
 	if got, want := b.lastActive(root), int64(1_800_000_060); got != want {
 		t.Fatalf("lastActive = %d, want %d", got, want)
+	}
+}
+
+// A TUI opened through a symlink counts for the resolved linked root, and a
+// folder linked at the filesystem root counts every folder under it.
+func TestBrainLastActiveSymlinkAndRoot(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "repo-a")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	b := &brain{}
+	at := time.Unix(1_800_000_000, 0)
+	b.markActive(alias, at)
+	if got := b.lastActive(real); got != at.Unix() {
+		t.Fatalf("through a symlink: %d", got)
+	}
+	if got := b.lastActive(string(filepath.Separator)); got != at.Unix() {
+		t.Fatalf("linked at the root: %d", got)
 	}
 }
