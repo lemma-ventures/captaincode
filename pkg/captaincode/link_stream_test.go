@@ -1386,3 +1386,25 @@ func BenchmarkLinkDecisionCardSign(b *testing.B) {
 		}
 	}
 }
+
+// last_active travels only when set, and a change of it changes the
+// snapshot, so the hub hears which machine's TUI was used last.
+func TestLinkPresenceLastActive(t *testing.T) {
+	idle := LinkPresenceFolder{Label: "repo-a", TUIOpen: true}
+	raw, err := json.Marshal(idle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "last_active") {
+		t.Fatalf("an unset last_active was sent: %s", raw)
+	}
+	used := idle
+	used.LastActive = 1_800_000_060
+	if linkPresenceCanon([]LinkPresenceFolder{idle}) == linkPresenceCanon([]LinkPresenceFolder{used}) {
+		t.Fatal("a new last_active did not change the snapshot")
+	}
+	raw, _ = json.Marshal(used)
+	if !strings.Contains(string(raw), `"last_active":1800000060`) {
+		t.Fatalf("last_active: %s", raw)
+	}
+}

@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,10 +81,17 @@ var linkHubLabel = regexp.MustCompile(`^[\pL\pN][\pL\pN ._-]{0,79}$`)
 // the machine's presence configuration, TUIOpen is the folder's live state,
 // and ProjectID is optional and only set when the paired account already
 // owns that project. Root never travels: the hub stores no path.
+//
+// LastActive is when a TUI in the folder last sent a prompt through this
+// brain, in unix seconds rounded down to the minute, and 0 when none has
+// since the brain started. A hub that sees the same folder on several
+// machines uses it to send a reference to the one in use, not to all.
+// The minute keeps a busy TUI from changing the snapshot on every prompt.
 type LinkPresenceFolder struct {
-	Label     string `json:"label"`
-	TUIOpen   bool   `json:"tui_open"`
-	ProjectID string `json:"project_id,omitempty"`
+	Label      string `json:"label"`
+	TUIOpen    bool   `json:"tui_open"`
+	ProjectID  string `json:"project_id,omitempty"`
+	LastActive int64  `json:"last_active,omitempty"`
 }
 
 // linkPresencePayload is the presence payload, in the hub's own spelling.
@@ -244,6 +252,10 @@ func linkPresenceCanon(folders []LinkPresenceFolder) string {
 			b.WriteString("brain\n")
 		}
 		b.WriteString(f.ProjectID)
+		b.WriteByte('\n')
+		if f.LastActive > 0 {
+			b.WriteString(strconv.FormatInt(f.LastActive, 10))
+		}
 		b.WriteByte('\n')
 	}
 	return b.String()
