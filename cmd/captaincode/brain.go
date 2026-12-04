@@ -505,6 +505,9 @@ type brain struct {
 	// queueRunFn stubs the queue's own run of a signed prompt in tests
 	// (brain_queue.go); nil → a real chatCompletions call.
 	signedQueueRunFn func(w http.ResponseWriter, r *http.Request)
+	// referenceRunFn replaces chatCompletions for a reference the brain
+	// runs itself (brain_link_reference.go); a test seam.
+	referenceRunFn func(w http.ResponseWriter, r *http.Request)
 	// narrateFn stubs the step narrator in tests (brain_narrate.go).
 	narrateFn     func(task string, steps []captaincode.Step) ([]string, error)
 	rmu           sync.Mutex

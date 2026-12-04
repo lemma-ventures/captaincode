@@ -173,23 +173,30 @@ type LinkFolder struct {
 	// while automatic linking is on (link_auto.go). It is never stored.
 	Presence bool `json:"-"`
 	// References is what the brain does with a reference the hub routes
-	// here: off, note (held for the owner, the default) or run (queued as
-	// a turn for the folder's open TUI). It is stored by root in
+	// here: off, note (held for the owner, the default), run (queued as a
+	// turn for the folder's open TUI) or auto (run, or a sent turn in the
+	// brain when no TUI takes it). It is stored by root in
 	// linkState.References, so an automatically linked folder has one too.
 	References string `json:"-"`
 }
 
-// The references modes of a linked folder (brain_link_reference.go).
+// The references modes of a linked folder (brain_link_reference.go). Auto
+// queues a reference for the folder's TUI as run does, and runs it as a sent
+// turn in the brain when no TUI takes it.
 const (
 	LinkReferencesOff  = "off"
 	LinkReferencesNote = "note"
 	LinkReferencesRun  = "run"
+	LinkReferencesAuto = "auto"
 )
 
 // LinkReferencesValid reports whether mode is a references mode.
 func LinkReferencesValid(mode string) bool {
-	return mode == LinkReferencesOff || mode == LinkReferencesNote || mode == LinkReferencesRun
+	return mode == LinkReferencesOff || mode == LinkReferencesNote || mode == LinkReferencesRun || mode == LinkReferencesAuto
 }
+
+// linkReferencesModes names the modes for an error message.
+const linkReferencesModes = `"off", "note", "run" or "auto"`
 
 type linkState struct {
 	Version int          `json:"version"`
@@ -408,7 +415,7 @@ func LinkReferencesDefault() (string, error) {
 // set one by one keeps it. Note, the built-in default, is not written.
 func LinkSetReferencesDefault(mode string) error {
 	if !LinkReferencesValid(mode) {
-		return fmt.Errorf("references mode must be %q, %q or %q", LinkReferencesOff, LinkReferencesNote, LinkReferencesRun)
+		return fmt.Errorf("references mode must be %s", linkReferencesModes)
 	}
 	_, err := linkUpdate(true, func(s *linkState) error {
 		s.ReferencesDefault = ""
@@ -424,7 +431,7 @@ func LinkSetReferencesDefault(mode string) error {
 // folder. The folder must be linked, one by one or automatically.
 func LinkSetReferences(dir, mode string) (LinkFolder, error) {
 	if !LinkReferencesValid(mode) {
-		return LinkFolder{}, fmt.Errorf("references mode must be %q, %q or %q", LinkReferencesOff, LinkReferencesNote, LinkReferencesRun)
+		return LinkFolder{}, fmt.Errorf("references mode must be %s", linkReferencesModes)
 	}
 	root, err := LinkCanonicalRoot(dir)
 	if err != nil {

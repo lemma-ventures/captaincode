@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	pres "github.com/lemma-ventures/captaincode/internal/presence"
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
@@ -149,4 +152,102 @@ func TestReferenceProposalsArePostedFromTheFolder(t *testing.T) {
 	assert.FileExists(t, filepath.Join(root, "posted", "adopt.json"))
 	assert.FileExists(t, filepath.Join(root, "refused", "bad.json"))
 	assert.Zero(t, b.sweepReferenceProposals(), "a posted proposal is not posted again")
+}
+
+// autoFixture accepts one auto reference and ages it past the TUI wait.
+func autoFixture(t *testing.T, age time.Duration) (*brain, string) {
+	t.Helper()
+	b, dir := referenceFixture(t)
+	_, err := captaincode.LinkSetReferences(dir, captaincode.LinkReferencesAuto)
+	require.NoError(t, err)
+	require.NoError(t, b.linkReferenceAccept(testBrainReference()))
+	entries := refStoreRead()
+	require.Len(t, entries, 1)
+	require.Equal(t, refStateQueued, entries[0].State)
+	entries[0].At = time.Now().Add(-age)
+	require.NoError(t, refStoreWrite(entries))
+	return b, dir
+}
+
+// An auto reference no TUI took runs in the brain as a sent turn from the
+// reference's origin, in its folder, and is then done.
+func TestLinkReferenceAutoRunsWhenNoTUITakesIt(t *testing.T) {
+	b, dir := autoFixture(t, referenceHeadlessAfter+time.Minute)
+	ran := make(chan string, 1)
+	b.referenceRunFn = func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct{ Content string } `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		text := body.Messages[len(body.Messages)-1].Content
+		by, sent, grant := b.inbox.notePresenceTurn(r.Header.Get(workspaceHeader), text)
+		assert.True(t, sent, "the brain's own run of a reference is a sent turn")
+		assert.Nil(t, grant, "a reference carries no approval")
+		assert.Contains(t, by, "email via relay")
+		assert.Equal(t, dir, r.Header.Get(workspaceHeader))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"recorded"}}]}`))
+		ran <- text
+	}
+	b.referenceHeadlessStep()
+	select {
+	case text := <-ran:
+		assert.Contains(t, text, "A faster prover")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the auto reference did not run")
+	}
+	require.Eventually(t, func() bool { e := refStoreRead(); return len(e) == 1 && e[0].State == refStateDone }, 2*time.Second, 10*time.Millisecond)
+	assert.Empty(t, b.inbox.take(dir, ""), "a reference the brain ran is not handed to a TUI too")
+	b.referenceHeadlessStep() // once only
+	select {
+	case <-ran:
+		t.Fatal("the reference ran twice")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestLinkReferenceAutoWaitsForATUI(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		age   time.Duration
+		setup func(b *brain, dir string)
+	}{
+		{"inside the wait", referenceHeadlessAfter - time.Minute, nil},
+		{"a TUI is open on the folder", referenceHeadlessAfter + time.Minute, func(b *brain, dir string) {
+			b.inbox.mu.Lock()
+			if b.inbox.polled == nil {
+				b.inbox.polled = map[string]time.Time{}
+			}
+			b.inbox.polled[dir] = time.Now()
+			b.inbox.mu.Unlock()
+		}},
+		{"run mode never runs it here", referenceHeadlessAfter + time.Minute, func(b *brain, dir string) {
+			e := refStoreRead()
+			e[0].Mode = captaincode.LinkReferencesRun
+			require.NoError(t, refStoreWrite(e))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, dir := autoFixture(t, tc.age)
+			if tc.setup != nil {
+				tc.setup(b, dir)
+			}
+			b.referenceRunFn = func(w http.ResponseWriter, r *http.Request) { t.Error("ran") }
+			b.referenceHeadlessStep()
+			time.Sleep(50 * time.Millisecond)
+			assert.Equal(t, refStateQueued, refStoreRead()[0].State)
+		})
+	}
+}
+
+// A run that fails holds the reference for the owner instead of losing it.
+func TestLinkReferenceAutoFailureIsHeld(t *testing.T) {
+	b, dir := autoFixture(t, referenceHeadlessAfter+time.Minute)
+	b.referenceRunFn = func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"message":"no leg answered"}}`))
+	}
+	b.referenceHeadlessStep()
+	require.Eventually(t, func() bool { e := refStoreRead(); return len(e) == 1 && e[0].State == refStateHeld }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(b.inbox.heldFor(dir)) == 1 }, 2*time.Second, 10*time.Millisecond)
 }
