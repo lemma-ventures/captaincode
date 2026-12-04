@@ -36,7 +36,7 @@ func linkTerminal() error {
 	return nil
 }
 
-const linkUsage = "usage: captain link add <dir> [--queue] [--references off|note|run] | references <dir> off|note|run | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
+const linkUsage = "usage: captain link add <dir> [--queue] [--references off|note|run] | references <dir> off|note|run | references --default off|note|run | auto queue|active|off | off [<dir>] | map <dir> <project-id> | unmap <dir> | pair [--ca <file>] [--wait <duration>] <hub-url> | unpair | status [--json]"
 
 func runLink(args []string) error {
 	if len(args) == 0 {
@@ -101,8 +101,14 @@ func runLink(args []string) error {
 		if e := linkTerminal(); e != nil {
 			return e
 		}
+		if len(args) == 3 && (args[1] == "--default" || args[1] == "-default") {
+			return linkReferencesDefault(args[2])
+		}
+		if len(args) == 2 && strings.HasPrefix(args[1], "--default=") {
+			return linkReferencesDefault(strings.TrimPrefix(args[1], "--default="))
+		}
 		if len(args) != 3 || !captaincode.LinkReferencesValid(args[2]) {
-			return fmt.Errorf("usage: captain link references <dir> off|note|run")
+			return fmt.Errorf("usage: captain link references <dir> off|note|run | references --default off|note|run")
 		}
 		folder, err := captaincode.LinkSetReferences(args[1], args[2])
 		if err != nil {
@@ -224,6 +230,26 @@ func runLink(args []string) error {
 	}
 }
 
+// linkReferencesDefault sets the machine's references mode for every linked
+// folder without its own, including folders linked later.
+func linkReferencesDefault(mode string) error {
+	if !captaincode.LinkReferencesValid(mode) {
+		return fmt.Errorf("usage: captain link references --default off|note|run")
+	}
+	if err := captaincode.LinkSetReferencesDefault(mode); err != nil {
+		return err
+	}
+	switch mode {
+	case captaincode.LinkReferencesOff:
+		fmt.Println("linked folders without their own mode refuse references from the hub, folders linked later too")
+	case captaincode.LinkReferencesRun:
+		fmt.Println("linked folders without their own mode queue each reference as a turn for their open TUI, folders linked later too")
+	default:
+		fmt.Println("linked folders without their own mode hold each reference for you, folders linked later too")
+	}
+	return nil
+}
+
 // linkPairArgs reads the pairing flags in any order, then the one hub url.
 // --ca adds a local certificate authority, which is how a test server or a
 // hub on a private network is trusted without turning off verification, and
@@ -339,12 +365,15 @@ type linkStatusHub struct {
 }
 
 type linkStatusRecord struct {
-	Key       string             `json:"key"`
-	MachineID string             `json:"machine_id"`
-	Hub       *linkStatusHub     `json:"hub,omitempty"`
-	Linked    int                `json:"linked"`
-	Auto      string             `json:"auto,omitempty"`
-	Folders   []linkStatusFolder `json:"folders"`
+	Key       string         `json:"key"`
+	MachineID string         `json:"machine_id"`
+	Hub       *linkStatusHub `json:"hub,omitempty"`
+	Linked    int            `json:"linked"`
+	Auto      string         `json:"auto,omitempty"`
+	// ReferencesDefault is the references mode of a linked folder without
+	// its own.
+	ReferencesDefault string             `json:"references_default"`
+	Folders           []linkStatusFolder `json:"folders"`
 }
 
 // linkHubView is the local hub record as a status line: the pinned key, the
@@ -418,6 +447,10 @@ func linkStatus(asJSON bool) error {
 			References: folder.References,
 		})
 	}
+	refsDefault, err := captaincode.LinkReferencesDefault()
+	if err != nil {
+		return err
+	}
 	auto, err := captaincode.LinkAutoMode()
 	if err != nil {
 		return err
@@ -427,7 +460,7 @@ func linkStatus(asJSON bool) error {
 		return err
 	}
 	if asJSON {
-		record := linkStatusRecord{Key: identity, MachineID: machineID, Hub: hub, Linked: len(list), Auto: auto, Folders: list}
+		record := linkStatusRecord{Key: identity, MachineID: machineID, Hub: hub, Linked: len(list), Auto: auto, ReferencesDefault: refsDefault, Folders: list}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(record)
@@ -450,6 +483,7 @@ func linkStatus(asJSON bool) error {
 	if auto != "" {
 		fmt.Printf("automatic linking: %s (every folder with a presence label)\n", auto)
 	}
+	fmt.Printf("references default: %s (a linked folder without its own mode)\n", refsDefault)
 	fmt.Printf("linked folders: %d\n", len(list))
 	for _, folder := range list {
 		project := folder.ProjectID
