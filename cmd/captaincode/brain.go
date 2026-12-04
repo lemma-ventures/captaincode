@@ -2732,9 +2732,10 @@ func (b *brain) decideLegWith(req routeReq, out *captaincode.TriageResult) (rout
 	// Registered first, so it runs last - after the mu defer below has let go.
 	defer b.rememberLast(req.ws.Dir, b.lastRoute())
 	// Activity is recorded for every routed prompt, a workflow's too, which
-	// returns before b.last moves (link presence: last_active).
+	// returns before b.last moves, and on arrival, so a slow route does not
+	// hold it back from the next presence beat (link presence: last_active).
 	if !req.planOnly {
-		defer b.markActive(req.ws.Dir, time.Now())
+		b.markActive(req.ws.Dir, time.Now())
 	}
 	// Workflow control words ("/wf <english>", "/wf parse …", "/run wf_x")
 	// are handled by the wrapper, not by routing: short-circuit so they never
@@ -3422,7 +3423,9 @@ func (b *brain) markActive(dir string, t time.Time) {
 	if b.activeAt == nil {
 		b.activeAt = map[string]time.Time{}
 	}
-	b.activeAt[key] = t
+	if prev, ok := b.activeAt[key]; !ok || t.After(prev) {
+		b.activeAt[key] = t
+	}
 }
 
 // lastActive is the latest prompt routed from root or a folder inside it,
