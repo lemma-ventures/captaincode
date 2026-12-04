@@ -94,9 +94,10 @@ func (b *brain) linkPresenceFolders() ([]captaincode.LinkPresenceFolder, error) 
 			continue
 		}
 		out = append(out, captaincode.LinkPresenceFolder{
-			Label:     label,
-			TUIOpen:   b.inbox.sqTUIOpen(folder.Root),
-			ProjectID: folder.ProjectID,
+			Label:      label,
+			TUIOpen:    b.inbox.sqTUIOpen(folder.Root),
+			ProjectID:  folder.ProjectID,
+			LastActive: b.lastActive(folder.Root),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
