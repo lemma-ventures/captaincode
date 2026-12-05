@@ -475,6 +475,14 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// replays it as unanswered does not run it again (brain_queue.go). A
 	// /repeat round is the brain's own request, not a prompt; a queued one is.
 	round := r.Context().Value(noDedupeKey{}) != nil && r.Context().Value(queuedKey{}) == nil
+	// The prompt as typed, before the commands below are canonicalized,
+	// hoisted and stripped: its worker logs keep it for a client's Reuse. A
+	// /repeat round carries the line that started its loop.
+	if typed, _ := r.Context().Value(typedKey{}).(string); typed != "" {
+		req.ws.Typed = typed
+	} else if !round && !isTitleTurn(req.Messages) {
+		req.ws.Typed = typedTurn(lastUserRaw(req.Messages))
+	}
 	if !round && !isTitleTurn(req.Messages) {
 		// A turn the user typed refills the folder's inbox quota; one the
 		// inbox handed to the TUI does not (brain_inbox.go).
