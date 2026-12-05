@@ -27,6 +27,7 @@ package captaincode
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"math"
 	"os/exec"
@@ -170,13 +171,20 @@ func sampleNet(pids []int) (sum int64, ok bool, complete bool) {
 	return sum, ok, true
 }
 
+// netBytesTimeout bounds one nettop call.
+const netBytesTimeout = 5 * time.Second
+
 // netBytes is the bytes a process has received and sent, where the system
 // can say (macOS nettop); ok is false elsewhere.
 func netBytes(pid int) (int64, bool) {
 	if runtime.GOOS != "darwin" {
 		return 0, false
 	}
-	out, err := exec.Command("nettop", "-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out", "-p", strconv.Itoa(pid)).Output()
+	// nettop can hang (seen 2026-11-30: two left spinning at full CPU for
+	// days); a sample that takes longer than this is no sample.
+	ctx, cancel := context.WithTimeout(context.Background(), netBytesTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "nettop", "-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return 0, false
 	}
