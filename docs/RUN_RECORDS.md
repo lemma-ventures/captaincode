@@ -29,7 +29,7 @@ grep '"kind":"decision"' ~/.captaincode/routing.jsonl | grep 'words from the pro
 | Path | One line per | Kept |
 |---|---|---|
 | `history/<date>.jsonl` | Turn: kind (solo, team, workflow, frontier), legs, model, the task, full output, error, duration, each worker's text and error, log paths | Forever, one file per day |
-| `runs/<run-id>-<leg>.log` | Worker run: leg, start time, working directory, the task, then everything it said and every tool it called with its full input on an `input:` line, then the outcome and error | Forever (`CAPTAIN_WORKER_LOGS=0` stops writing them). Mode 0600 |
+| `runs/<run-id>-<leg>.log` | Worker run: leg, start time, working directory, the task, a `typed:` line with the prompt as the user typed it when its commands make it differ from the task (`/repeat 5 /frontier ...`; a /repeat round names the line that started its loop; masked), then everything it said and every tool it called with its full input on an `input:` line, then the outcome and error | Forever (`CAPTAIN_WORKER_LOGS=0` stops writing them). Mode 0600 |
 | `runs/<run-id>-<leg>.prompt.md` | The exact prompt this worker received: first dispatch, reroute, gate repair, escalation or stage assignment | Forever, next to its log (`CAPTAIN_WORKER_LOGS=0` stops writing them). Mode 0600 |
 | `runs/wf_<id>-<name>.md` | Workflow: each stage's leg, duration, full output or error, and the review | Forever |
 | `routing.jsonl` | Decision, run event or settled outcome, append-only | Up to 64 MB, then the newest half (`CAPTAIN_ROUTING_LOG=0` turns it off) |

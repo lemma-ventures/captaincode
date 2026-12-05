@@ -109,6 +109,7 @@ type repeatThread struct {
 	dir        string     // the workspace the thread runs in
 	origin     string     // the TUI folder it was started from: dir moves when the task names another repository (followTask), origin does not
 	task       string     // the prompt as typed, minus the /repeat directive; `/repeat edit:` and `add:` change it between rounds
+	typed      string     // the line the user typed to start it ("/repeat 5 /frontier ..."), what each round's worker log names; "" when unknown
 	model      string     // the model each round runs on: from task's leading directive, else baseModel
 	baseModel  string     // the launching turn's model
 	edits      int        // how many times the prompt was changed mid-run
@@ -1086,6 +1087,9 @@ func (b *brain) repeatEdit(dir, id, word, text string) string {
 		th.task = text
 		th.model = modelForTask(text, th.baseModel)
 	}
+	if th.typed != "" {
+		th.typed = repeatTyped(th.target, th.task) // a Reuse of a later round gets the loop as it now runs
+	}
 	th.edits++
 	fmt.Printf("captain brain: repeat %s prompt %sed (edit %d) - %s\n", th.id, word, th.edits, promptPeek(th.task))
 	next := th.done + 1
@@ -1146,6 +1150,7 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 		dir:       req.ws.Dir,
 		origin:    req.ws.Origin,
 		task:      task,
+		typed:     req.ws.Typed,
 		baseModel: req.Model,
 		model:     modelForTask(task, req.Model),
 		target:    count,
@@ -1223,6 +1228,7 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// loop of 2-4 h rounds could only be changed by stopping it).
 		round := iter
 		round.Model = th.model
+		round.ws.Typed = th.typed
 		round.Messages = withRoundTask(iter.Messages, th.roundTask(decisionContext))
 		b.rmu.Unlock()
 		rec := &captureWriter{onStatus: func(s string) {
@@ -1386,6 +1392,11 @@ func chatRequestFrom(ctx context.Context, req oaiChatReq) *http.Request {
 		// under the other repository (live 2026-10-21).
 		ctx = context.WithValue(ctx, originKey{}, req.ws.Origin)
 	}
+	if req.ws.Typed != "" {
+		// The round's worker logs name the prompt the user typed, not the
+		// round's stripped task (workerlog.go typedLine).
+		ctx = context.WithValue(ctx, typedKey{}, req.ws.Typed)
+	}
 	r, _ := http.NewRequestWithContext(context.WithValue(ctx, noDedupeKey{}, true),
 		http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
@@ -1396,6 +1407,10 @@ func chatRequestFrom(ctx context.Context, req oaiChatReq) *http.Request {
 // originKey carries a detached round's TUI folder into its turn. A context
 // value, not a header: only the brain's own rounds can set it.
 type originKey struct{}
+
+// typedKey carries the prompt the user typed into a detached round's turn,
+// as originKey carries its folder.
+type typedKey struct{}
 
 // discardWriter is an http.ResponseWriter for detached runs: the turn that
 // launched the thread is long gone, so an iteration's bytes have nowhere to
@@ -1556,4 +1571,13 @@ func newRepeatID() string {
 		panic(err)
 	}
 	return "rp_" + hex.EncodeToString(id[:])
+}
+
+// repeatTyped is the /repeat line that would start a loop on task: what an
+// edited loop's rounds log as typed.
+func repeatTyped(count int, task string) string {
+	if count > 0 {
+		return fmt.Sprintf("/repeat %d %s", count, task)
+	}
+	return "/repeat " + task
 }

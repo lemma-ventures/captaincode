@@ -68,6 +68,12 @@ type Workspace struct {
 	// workflow stage); "" when the brain routed it. A named leg whose
 	// login is gone fails instead of rerouting (loginerr.go).
 	Named Leg
+	// Typed is the user's last turn exactly as typed, leg and control
+	// commands included ("/repeat 5 /frontier /claude-cli ..."), before the
+	// brain strips them; a /repeat round carries the line that started its
+	// loop. "" when unknown (an internal turn). The worker log writes it
+	// beside the task, so a client can offer the whole prompt again.
+	Typed string
 }
 
 // WithEffort is this workspace with the request's effort set.
