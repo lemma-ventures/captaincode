@@ -260,3 +260,40 @@ func TestRoadmapSummaryNamesWhatMainHasAndTheCheckoutLacks(t *testing.T) {
 	job = PrepareRoadmapSummary(context.Background(), board, false, now)
 	assert.NotContains(t, job.Prompt, "THIS CHECKOUT LACKS", "a checkout on main lacks nothing")
 }
+
+// A summary is main plus the work in progress on this machine: a linked
+// worktree whose branch is not merged, or that holds uncommitted changes,
+// is named with its commits and files; a merged, clean one is not.
+func TestRoadmapSummaryNamesUnmergedLocalWorktrees(t *testing.T) {
+	now := time.Now()
+	repo := summaryBoardRepo(t, 1, now)
+	roadmapGitRun(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+	roadmapGitRun(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	parent := filepath.Dir(repo)
+
+	busy := filepath.Join(parent, "wt-busy")
+	roadmapGitRun(t, repo, "worktree", "add", "-q", "-b", "feat/loans", busy)
+	roadmapWrite(t, busy, "loan.txt", "draft\n")
+	roadmapCommit(t, busy, "2026-12-05T10:00:00+00:00", "feat: per-loan keys", "loan.txt")
+	roadmapWrite(t, busy, "notes.txt", "not committed\n")
+
+	merged := filepath.Join(parent, "wt-merged")
+	roadmapGitRun(t, repo, "worktree", "add", "-q", "-b", "done-work", merged)
+
+	board, err := BuildRoadmap(context.Background(), repo, RoadmapOptions{Now: now, Runs: 1})
+	require.NoError(t, err)
+	job := PrepareRoadmapSummary(context.Background(), board, false, now)
+	require.Contains(t, job.Prompt, "UNMERGED LOCAL WORK (worktrees")
+	section := job.Prompt[strings.Index(job.Prompt, "UNMERGED LOCAL WORK (worktrees"):]
+	assert.Contains(t, section, "wt-busy on feat/loans: 1 unmerged commits, 1 changed files")
+	assert.Contains(t, section, "feat: per-loan keys")
+	assert.Contains(t, section, "notes.txt")
+	assert.NotContains(t, section, "wt-merged", "a merged, clean worktree holds nothing in progress")
+	assert.Contains(t, job.Prompt, "in progress, not done")
+
+	roadmapGitRun(t, repo, "worktree", "remove", "--force", busy)
+	board, err = BuildRoadmap(context.Background(), repo, RoadmapOptions{Now: now, Runs: 1})
+	require.NoError(t, err)
+	job = PrepareRoadmapSummary(context.Background(), board, false, now)
+	assert.NotContains(t, job.Prompt, "UNMERGED LOCAL WORK (worktrees", "nothing in progress, no section")
+}
