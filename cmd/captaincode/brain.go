@@ -93,6 +93,10 @@ func cmdBrain(args []string) {
 		fatal(err)
 	}
 	// A brain that died without cleanup left its workers running.
+	// A brain that died mid-sample left its nettop spinning (liveness.go).
+	if n := captaincode.ReapOrphanNettops(); len(n) > 0 {
+		fmt.Printf("captain brain: stopped %d nettop sample(s) left by a brain that died: %v\n", len(n), n)
+	}
 	if reaped := captaincode.ReapOrphanWorkers(); len(reaped) > 0 {
 		fmt.Printf("captain brain: stopped %d worker(s) left by a brain that died: %s\n", len(reaped), strings.Join(reaped, ", "))
 	}

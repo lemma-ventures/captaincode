@@ -174,17 +174,53 @@ func sampleNet(pids []int) (sum int64, ok bool, complete bool) {
 // netBytesTimeout bounds one nettop call.
 const netBytesTimeout = 5 * time.Second
 
+// nettopWatchdogSeconds is the outer bound: a shell next to nettop kills it
+// after this long even when the brain that started it is gone.
+const nettopWatchdogSeconds = 15
+
+// nettopArgs is the nettop command line of one sample, without the pid.
+var nettopArgs = []string{"-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out", "-p"}
+
+// nettopWatchdog returns the shell script that runs nettop "$@" and kills it
+// after secs seconds. The watcher holds no output pipe, so a normal sample
+// returns at once, and it takes its sleep with it when cancelled.
+func nettopWatchdog(secs int) string {
+	return `nettop "$@" & n=$!
+( sleep ` + strconv.Itoa(secs) + ` & z=$!; trap 'kill $z; exit 0' TERM; wait $z; kill -9 $n ) >/dev/null 2>&1 </dev/null &
+w=$!
+wait $n; s=$?
+kill $w 2>/dev/null
+exit $s`
+}
+
 // netBytes is the bytes a process has received and sent, where the system
 // can say (macOS nettop); ok is false elsewhere.
 func netBytes(pid int) (int64, bool) {
 	if runtime.GOOS != "darwin" {
 		return 0, false
 	}
-	// nettop can hang (seen 2026-11-30: two left spinning at full CPU for
-	// days); a sample that takes longer than this is no sample.
+	// nettop can hang at full CPU for days (seen 2026-11-30 and 2026-12-05).
+	// The context deadline kills the whole process group. That deadline
+	// lives in the brain, so a brain that dies mid-sample left nettop
+	// spinning with launchd as its parent (2026-12-05: 29 hours at 138%
+	// CPU). The shell watchdog runs outside the brain and kills it anyway;
+	// ReapOrphanNettops clears any that still escape at the next start.
 	ctx, cancel := context.WithTimeout(context.Background(), netBytesTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "nettop", "-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out", "-p", strconv.Itoa(pid)).Output()
+	args := append([]string{"-c", nettopWatchdog(nettopWatchdogSeconds), "sh"}, nettopArgs...)
+	cmd := exec.CommandContext(ctx, "/bin/sh", append(args, strconv.Itoa(pid))...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, false
 	}
@@ -387,4 +423,65 @@ func leftoverLine(name string, procs []procNode) string {
 		return ""
 	}
 	return fmt.Sprintf("%s left %d process(es) running after it ended: %s - stop them with `kill <pid>` if they were not meant to outlive the turn", name, len(shown), strings.Join(shown, "; "))
+}
+
+// orphanNettopPIDs picks, from `ps -axo pid=,ppid=,uid=,command=` output,
+// the liveness nettop samples of user uid whose parent is launchd (pid 1).
+// Only the sampler's own argv matches: nettopArgs and a numeric pid, or the
+// form nettop rewrites it into while parsing ("bytes_in bytes_out -p", the
+// pid gone; seen 2026-12-05). Any other nettop is left alone.
+func orphanNettopPIDs(psOut string, uid int) []int {
+	head := append([]string{"nettop"}, nettopArgs[:len(nettopArgs)-2]...) // up to -J
+	isPID := func(s string) bool { n, err := strconv.Atoi(s); return err == nil && n > 0 }
+	sampler := func(rest []string) bool {
+		switch {
+		case len(rest) == 3 && rest[0] == "bytes_in,bytes_out" && rest[1] == "-p" && isPID(rest[2]):
+			return true
+		case len(rest) == 3 && rest[0] == "bytes_in" && rest[1] == "bytes_out" && rest[2] == "-p":
+			return true
+		case len(rest) == 4 && rest[0] == "bytes_in" && rest[1] == "bytes_out" && rest[2] == "-p" && isPID(rest[3]):
+			return true
+		}
+		return false
+	}
+	var pids []int
+	for _, line := range strings.Split(psOut, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3+len(head) {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		u, err3 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil || err3 != nil || ppid != 1 || u != uid || pid <= 1 {
+			continue
+		}
+		argv := f[3:]
+		if strings.Join(argv[:len(head)], " ") == strings.Join(head, " ") && sampler(argv[len(head):]) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// ReapOrphanNettops kills liveness nettop samples a dead brain left behind
+// and returns their pids. Only this user's processes with launchd as the
+// parent and the sampler's exact command line are touched.
+func ReapOrphanNettops() []int {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=,uid=,command=").Output()
+	if err != nil {
+		return nil
+	}
+	var killed []int
+	for _, pid := range orphanNettopPIDs(string(out), syscall.Getuid()) {
+		if syscall.Kill(pid, syscall.SIGKILL) == nil {
+			killed = append(killed, pid)
+		}
+	}
+	return killed
 }
