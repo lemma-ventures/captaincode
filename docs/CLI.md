@@ -78,7 +78,7 @@ Run controls reach the brain over HTTP and work while a TUI turn streams.
 | `captain status` / `captain watch` | The live (or last) workflow checklist once, or redrawn until it ends |
 | `captain runs [-n 20] [--leg l] [--kind solo\|team\|workflow\|frontier] [--grep text] [--failed]` | Run history (alias `history`). Each row names the model as `harness:model@effort`, the same line as Last Runs. A frontier turn shows claude or codex-cli, not the lane. |
 | `captain show [<id>\|last]` | One run with its full output |
-| `captain roadmap [--cwd DIR] [--brief] [--item ID] [--all] [--runs N] [--json] [--save]` | Where the work stands: the repository's roadmap as a five-column board, then the brief of the last runs. It reads files and starts no worker ([below](#the-roadmap-board-and-the-brief)) |
+| `captain roadmap [--cwd DIR] [--brief] [--item ID] [--all] [--runs N] [--json] [--save] [--summary [--fresh]]` | Where the work stands: the repository's roadmap as a five-column board, then the brief of the last runs. It reads files and starts no worker. `--summary` writes the roadmap summary now, with one model call ([below](#the-roadmap-board-and-the-brief)) |
 | `captain kill [--loops]` | Stop the worker run in flight; `--loops` also ends `/repeat` threads |
 | `captain stop [--finish\|--abort] [--all]` | End this folder's `/repeat` loops after the current round (`--abort` drops the round, `--all` every folder) |
 | `captain parse "<line>"` | Print how captain reads a line — its parse tree — without sending it |
@@ -174,6 +174,26 @@ plain sentences from the compaction leg on top of the facts
 (`CAPTAIN_BRIEF_EVERY`, `CAPTAIN_BRIEF_NARRATIVE` in
 [CONFIGURATION.md](CONFIGURATION.md)). Briefs are saved in
 `~/.captaincode/briefs`, one private file per repository.
+
+Captain also writes the repository's roadmap summary,
+`.captaincode/roadmap-summary.md`: the big picture, what was done recently,
+what comes next, the threads of work, and one note per open item on how it
+fits. A board page shows it above the board. After every 10 finished runs in
+a repository (`CAPTAIN_SUMMARY_EVERY`), the brain gives a model the facts -
+the board, the runs and the commits since the summary last changed, and the
+summary as it stands - and lays the sections and the cards it gets back over
+the file. A repository with a roadmap and no summary gets its first one the
+same way. One call writes at most 40 cards; later refreshes add the items
+that still have none. A card for an item the board does not have is dropped,
+and so is a link to one. In a public repository, a summary that names a
+private project is not written (`captain leakcheck`). The file is written in
+the checkout and not committed: a worker commits it with the work it
+describes.
+
+`captain roadmap --summary` writes it now; `--fresh` writes it anew instead
+of updating it. The command asks the running brain. When the brain is not
+running, or is older than the command, the command writes the summary
+itself through the opencode serve, and that call is not on the ledger.
 
 `--json` prints the whole board (`"schema": "captain.roadmap.v1"`). A program
 that may hold an older `captain` must check the binary for that string before

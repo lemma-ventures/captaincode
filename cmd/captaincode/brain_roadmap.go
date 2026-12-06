@@ -130,11 +130,14 @@ func roadmapAnswer(dir, arg string) string {
 // afterRun is called when a turn finishes in dir. When enough runs have
 // finished since the last saved brief, it writes the next one.
 func (b *brain) afterRun(dir string) {
-	every := briefEvery()
-	if !b.briefs.on || every <= 0 || dir == "" || b.loopRunsIn(dir) {
+	if !b.briefs.on || dir == "" || b.loopRunsIn(dir) {
 		return // a loop writes its own briefs: every few rounds, and one at its end
 	}
-	b.writeBrief(dir, every, "runs", false)
+	if every := briefEvery(); every > 0 {
+		b.writeBrief(dir, every, "runs", false) // and the summary, on the same board
+		return
+	}
+	b.summaryAfterRuns(dir) // the brief is off; the summary keeps up on its own
 }
 
 // loopRunsIn reports whether a /repeat loop that has not finished runs in dir.
@@ -194,6 +197,7 @@ func (b *brain) writeBrief(dir string, runs int, trigger string, force bool) {
 	if err != nil || len(board.Items) == 0 || board.Brief == nil {
 		return // no roadmap here: nothing to say
 	}
+	b.maybeSummary(board)
 	brief := *board.Brief
 	if !force {
 		last := time.Time{}
