@@ -17,7 +17,7 @@ func TestOrphanNettopPIDsPicksOnlyLaunchdChildrenOfThisUser(t *testing.T) {
 		" 7002  6335   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242", // brain still owns it
 		" 7003     1   502 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242", // another user
 		" 7004     1   501 nettop -P -L 5 -J bytes_in",                         // a person's own nettop
-		" 7005     1   501 /usr/bin/ssh -N example-host",                             // unrelated orphan
+		" 7005     1   501 /usr/bin/ssh -N example-host",                       // unrelated orphan
 		"garbage",
 	}, "\n")
 	got := orphanNettopPIDs(ps, 501)
