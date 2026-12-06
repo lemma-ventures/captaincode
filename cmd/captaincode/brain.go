@@ -216,6 +216,7 @@ func cmdBrain(args []string) {
 	mux.HandleFunc("/v1/euclid/fold", b.euclidFoldHTTP)
 	mux.HandleFunc("/v1/euclid/bootstrap", b.euclidBootstrapHTTP)
 	mux.HandleFunc("/v1/euclid/reindex", b.euclidReindex)
+	mux.HandleFunc("/v1/roadmap/summary", b.roadmapSummaryHTTP)
 	// M3.4: cancellation and lifecycle visibility.
 	mux.HandleFunc("/v1/cancel", b.cancelHTTP)
 	mux.HandleFunc("/v1/lifecycle", b.lifecycleHTTP)
@@ -507,6 +508,8 @@ type brain struct {
 	roundSummaryFn func(text string) string
 	// briefs holds the automatic roadmap briefs (brain_roadmap.go).
 	briefs briefState
+	// summaries writes each repository's roadmap summary (brain_roadmap_summary.go).
+	summaries summaryState
 	// queueRunFn stubs the queue's own run of a signed prompt in tests
 	// (brain_queue.go); nil → a real chatCompletions call.
 	signedQueueRunFn func(w http.ResponseWriter, r *http.Request)

@@ -25,7 +25,7 @@ import (
 // word the switch does not know becomes a task for a worker.
 func isRoadmapWord(s string) bool { return s == "roadmap" }
 
-const roadmapUsage = `usage: captain roadmap [--cwd DIR] [--runs N] [--json] [--brief] [--all] [--item ID] [--save]
+const roadmapUsage = `usage: captain roadmap [--cwd DIR] [--runs N] [--json] [--brief] [--all] [--item ID] [--save] [--summary [--fresh]]
 
   (no flag)   the board in five columns, then the brief of the last runs
   --brief     the brief only
@@ -35,8 +35,13 @@ const roadmapUsage = `usage: captain roadmap [--cwd DIR] [--runs N] [--json] [--
   --json      the whole board as JSON (schema ` + captaincode.RoadmapSchema + `)
   --save      also add the brief to ~/.captaincode/briefs
   --cwd DIR   the repository to read (default: this folder)
+  --summary   ask the running brain to write .captaincode/roadmap-summary.md
+              now: one model call, the file updated in the checkout
+  --fresh     with --summary: write the summary anew, not as an update
 
-The command reads files. It starts no worker and calls no model.`
+Without --summary the command reads files. It starts no worker and calls
+no model. The brain refreshes the summary by itself after every
+CAPTAIN_SUMMARY_EVERY finished runs (default 10, 0 turns it off).`
 
 func cmdRoadmap(args []string) {
 	if err := runRoadmap(args, os.Stdout); err != nil {
@@ -58,6 +63,8 @@ func runRoadmap(args []string, out io.Writer) error {
 	all := flags.Bool("all", false, "list every completed item")
 	item := flags.String("item", "", "show one item")
 	save := flags.Bool("save", false, "save the brief")
+	summary := flags.Bool("summary", false, "ask the brain to write the roadmap summary")
+	fresh := flags.Bool("fresh", false, "with --summary: write it anew")
 	if err := flags.Parse(args); err != nil {
 		fmt.Fprintln(out, roadmapUsage)
 		if errors.Is(err, flag.ErrHelp) {
@@ -81,6 +88,12 @@ func runRoadmap(args []string, out io.Writer) error {
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return fmt.Errorf("%s is not a folder", dir)
+	}
+	if *fresh && !*summary {
+		return errors.New("--fresh goes with --summary")
+	}
+	if *summary {
+		return askBrainForSummary(dir, *fresh, out)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
