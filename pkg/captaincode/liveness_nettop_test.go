@@ -12,16 +12,22 @@ import (
 
 func TestOrphanNettopPIDsPicksOnlyLaunchdChildrenOfThisUser(t *testing.T) {
 	ps := strings.Join([]string{
-		" 6853     1   501 nettop -P -L 1 -n -x -J bytes_in bytes_out -p",      // argv rewritten by nettop
-		" 7001     1   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242", // intact
-		" 7002  6335   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242", // brain still owns it
-		" 7003     1   502 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242", // another user
-		" 7004     1   501 nettop -P -L 5 -J bytes_in",                         // a person's own nettop
-		" 7005     1   501 /usr/bin/ssh -N example-host",                       // unrelated orphan
+		" 6853     1   501 nettop -P -L 1 -n -x -J bytes_in bytes_out -p",         // argv rewritten by nettop
+		" 7001     1   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242",    // intact
+		" 7002  6335   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242",    // brain still owns it
+		" 7003     1   502 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242",    // another user
+		" 7004     1   501 nettop -P -L 5 -J bytes_in",                            // a person's own nettop
+		" 7005     1   501 /usr/bin/ssh -N example-host",                          // unrelated orphan
+		" 7006     1   501 nettop -P -L 1 -n -x -J bytes_in",                      // one column
+		" 7007     1   501 nettop -P -L 1 -n -x -J bytes_in -p 4242",              // one column, a target
+		" 7008     1   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out",            // no -p target
+		" 7009     1   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p abc",     // target not a pid
+		" 7010     1   501 nettop -P -L 1 -n -x -J bytes_in,bytes_out -p 4242 -t", // extra flag
+		" 7011     1   501 nettop -P -L 1 -n -x -J bytes_in bytes_out -p 4242",    // rewritten, pid kept
 		"garbage",
 	}, "\n")
 	got := orphanNettopPIDs(ps, 501)
-	if want := []int{6853, 7001}; !reflect.DeepEqual(got, want) {
+	if want := []int{6853, 7001, 7011}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("orphanNettopPIDs = %v, want %v", got, want)
 	}
 }

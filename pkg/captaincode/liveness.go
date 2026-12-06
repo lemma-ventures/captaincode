@@ -427,15 +427,27 @@ func leftoverLine(name string, procs []procNode) string {
 
 // orphanNettopPIDs picks, from `ps -axo pid=,ppid=,uid=,command=` output,
 // the liveness nettop samples of user uid whose parent is launchd (pid 1).
-// nettop rewrites its own argv while parsing, so the match is on the
-// prefix before the -J column list ("bytes_in,bytes_out" can read as
-// "bytes_in bytes_out").
+// Only the sampler's own argv matches: nettopArgs and a numeric pid, or the
+// form nettop rewrites it into while parsing ("bytes_in bytes_out -p", the
+// pid gone; seen 2026-12-05). Any other nettop is left alone.
 func orphanNettopPIDs(psOut string, uid int) []int {
-	const prefix = "nettop -P -L 1 -n -x -J bytes_in"
+	head := append([]string{"nettop"}, nettopArgs[:len(nettopArgs)-2]...) // up to -J
+	isPID := func(s string) bool { n, err := strconv.Atoi(s); return err == nil && n > 0 }
+	sampler := func(rest []string) bool {
+		switch {
+		case len(rest) == 3 && rest[0] == "bytes_in,bytes_out" && rest[1] == "-p" && isPID(rest[2]):
+			return true
+		case len(rest) == 3 && rest[0] == "bytes_in" && rest[1] == "bytes_out" && rest[2] == "-p":
+			return true
+		case len(rest) == 4 && rest[0] == "bytes_in" && rest[1] == "bytes_out" && rest[2] == "-p" && isPID(rest[3]):
+			return true
+		}
+		return false
+	}
 	var pids []int
 	for _, line := range strings.Split(psOut, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 4 {
+		if len(f) < 3+len(head) {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
@@ -444,7 +456,8 @@ func orphanNettopPIDs(psOut string, uid int) []int {
 		if err1 != nil || err2 != nil || err3 != nil || ppid != 1 || u != uid || pid <= 1 {
 			continue
 		}
-		if strings.HasPrefix(strings.Join(f[3:], " "), prefix) {
+		argv := f[3:]
+		if strings.Join(argv[:len(head)], " ") == strings.Join(head, " ") && sampler(argv[len(head):]) {
 			pids = append(pids, pid)
 		}
 	}
