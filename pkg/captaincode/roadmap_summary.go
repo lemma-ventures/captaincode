@@ -66,7 +66,11 @@ const (
 	summaryRuns         = 25
 	summaryCommitLines  = 40
 	summaryDecisions    = 10
-	summaryOpening      = 1500
+	// summaryWorktrees caps the unmerged worktrees one prompt lists, and
+	// summaryWorktreeLines the commits and the changed files of each.
+	summaryWorktrees     = 24
+	summaryWorktreeLines = 8
+	summaryOpening       = 1500
 )
 
 // RoadmapSummary is the parse of a summary file.
@@ -616,7 +620,8 @@ func summaryPrompt(ctx context.Context, board RoadmapBoard, job RoadmapSummaryJo
 		"- Name roadmap items by their key.\n" +
 		"- Do not restate the board's column counts or the branch the board reads: the page shows both.\n" +
 		"- Do not write about the facts or this task (\"the facts record\", \"no data shows\", \"no pull request numbers appear\", \"the local checkout contains\"). Say what happened, or that nothing did.\n" +
-		"- A thread's sentence says what it delivers; do not open it with \"This stream\".\n")
+		"- A thread's sentence says what it delivers; do not open it with \"This stream\".\n" +
+		"- Work under UNMERGED LOCAL WORK is in progress, not done: say what it is building and on which branch, in Big picture or Next, never in Done recently.\n")
 	fmt.Fprintf(&b, "- Today is %s.\n\n", now.Format("2 January 2006"))
 	if job.Had {
 		b.WriteString("The current summary is below. Rewrite Big picture, Done recently and Next so that they are true today. " +
@@ -707,6 +712,12 @@ func summaryPrompt(ctx context.Context, board RoadmapBoard, job RoadmapSummaryJo
 			b.WriteString("- " + c + "\n")
 		}
 	}
+	if wts := summaryWorktreesOf(ctx, board.Root); len(wts) > 0 {
+		b.WriteString("\nUNMERGED LOCAL WORK (worktrees of this repository whose branch is not in the remote's main branch, or that hold uncommitted changes; in progress, not landed):\n")
+		for _, w := range wts {
+			b.WriteString(w)
+		}
+	}
 	if len(board.decisions) > 0 {
 		b.WriteString("\nOPEN QUESTIONS FOR THE OWNER:\n")
 		for i, d := range board.decisions {
@@ -782,6 +793,89 @@ func summaryCommitsAhead(ctx context.Context, root string, since time.Time) []st
 	if err != nil {
 		return nil
 	}
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if l = summaryPlain(l, 200); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// summaryWorktreesOf describes each worktree of the repository, the main
+// checkout included, that holds work the remote's main branch does not:
+// commits on its HEAD that are not merged there, or uncommitted changes.
+// One entry per worktree: its folder name and branch, then up to
+// summaryWorktreeLines commits and changed files. A summary is then the
+// main branch plus everything in progress on this machine.
+func summaryWorktreesOf(ctx context.Context, root string) []string {
+	out, err := roadmapGit(ctx, root, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil
+	}
+	base := "refs/remotes/origin/HEAD"
+	if _, err := roadmapGit(ctx, root, nil, "rev-parse", "--verify", "-q", base); err != nil {
+		base = ""
+	}
+	type tree struct{ path, branch string }
+	var trees []tree
+	var cur tree
+	for _, l := range strings.Split(string(out)+"\n", "\n") {
+		switch {
+		case strings.HasPrefix(l, "worktree "):
+			cur = tree{path: strings.TrimPrefix(l, "worktree ")}
+		case strings.HasPrefix(l, "branch "):
+			cur.branch = strings.TrimPrefix(strings.TrimPrefix(l, "branch "), "refs/heads/")
+		case l == "prunable" || strings.HasPrefix(l, "prunable "):
+			cur.path = ""
+		case l == "":
+			if cur.path != "" {
+				trees = append(trees, cur)
+			}
+			cur = tree{}
+		}
+	}
+	var entries []string
+	for _, t := range trees {
+		if len(entries) >= summaryWorktrees {
+			break
+		}
+		var commits []string
+		if base != "" {
+			if o, err := roadmapGit(ctx, t.path, nil, "log", fmt.Sprintf("-n%d", summaryWorktreeLines), "--format=%cs %h %s", "HEAD", "--not", base); err == nil {
+				commits = summaryLines(o)
+			}
+		}
+		var changed []string
+		if o, err := roadmapGit(ctx, t.path, nil, "status", "--porcelain=v1"); err == nil {
+			changed = summaryLines(o)
+		}
+		if len(commits) == 0 && len(changed) == 0 {
+			continue
+		}
+		branch := t.branch
+		if branch == "" {
+			branch = "a detached HEAD"
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "- %s on %s: %d unmerged commits, %d changed files\n", summaryPlain(filepath.Base(t.path), 80), summaryPlain(branch, 100), len(commits), len(changed))
+		for _, c := range commits {
+			b.WriteString("    commit " + c + "\n")
+		}
+		for i, c := range changed {
+			if i >= summaryWorktreeLines {
+				fmt.Fprintf(&b, "    and %d more changed files\n", len(changed)-i)
+				break
+			}
+			b.WriteString("    changed " + c + "\n")
+		}
+		entries = append(entries, b.String())
+	}
+	return entries
+}
+
+// summaryLines splits git output into trimmed, bounded, non-empty lines.
+func summaryLines(out []byte) []string {
 	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if l = summaryPlain(l, 200); l != "" {
