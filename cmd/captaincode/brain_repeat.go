@@ -1323,7 +1323,16 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// the stop for its first round (i == 0). A later round does not
 		// start when every open item waits for the user. The read makes no
 		// model call. It does not take a run-budget turn.
-		briefText, waits, why := b.roundBriefFor(ctx, iter.ws.Dir)
+		// The brief is the roadmap of the folder the round runs in. A task
+		// that names one other repository reads that repository. The
+		// choice is the same one followTask makes, taken from the task
+		// before the brief is pasted in, so the record cannot move the
+		// round a second time.
+		b.rmu.Lock()
+		taskNow := th.task
+		b.rmu.Unlock()
+		work, _ := routedWorkspace(iter.ws, taskNow)
+		briefText, waits, why := b.roundBriefFor(ctx, work.Dir)
 		if i > 0 && waits {
 			b.stopForBrief(th, why)
 			break

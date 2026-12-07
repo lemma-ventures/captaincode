@@ -175,8 +175,11 @@ plain sentences from the compaction leg on top of the facts
 [CONFIGURATION.md](CONFIGURATION.md)). Briefs are saved in
 `~/.captaincode/briefs`, one private file per repository.
 
-A `/repeat` round starts from the current brief. It takes the next item that
-does not wait for you. The loop stops and says why when nothing can start:
+A `/repeat` round starts from the current brief of the repository that round
+runs in. A task that names one other repository reads that repository. A
+mention, two names, or a decision record keep the folder the loop started in.
+The round takes the next item that does not wait for you. The loop stops and
+says why when nothing can start:
 every open item waits for you, is blocked, waits on another item, or is only
 proposed, or every item is completed or already built. A new `/repeat` runs one more round.
 `CAPTAIN_BRIEF_EVERY=0` turns that start and that stop off.

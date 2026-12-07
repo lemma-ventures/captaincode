@@ -191,6 +191,85 @@ func TestRepeatRoundBriefStopsWhenNothingCanStart(t *testing.T) {
 	assert.False(t, waits, "a backlog item that can start keeps the loop running")
 }
 
+func TestRepeatBriefReadsTheRepositoryTheRoundRunsIn(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"home-repo", "work-repo", "side-repo"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, name, ".git"), 0o755))
+	}
+	t.Setenv("CAPTAIN_WORKSPACE_ROOT", root)
+	t.Setenv("EUCLID_HOME", filepath.Join(root, ".euclid-main"))
+	captaincode.ResetKnownReposForTest()
+	t.Cleanup(captaincode.ResetKnownReposForTest)
+
+	home := filepath.Join(root, "home-repo")
+	work := filepath.Join(root, "work-repo")
+	var seen []string
+	b := teamBrain()
+	b.roundSummaryFn = func(string) string { return "checked the named plan" }
+	b.roundBrief = func(dir string) (string, bool, string) {
+		seen = append(seen, dir)
+		if dir == work {
+			return "Needs you\n  N1  Wait", true, "Every open item waits for you."
+		}
+		return "Target now\n  P8  Keep going", false, ""
+	}
+	rounds := 0
+	b.chatFn = func(w *captureWriter) {
+		rounds++
+		fmt.Fprint(w, "Did the step in the named repository and recorded the result.")
+	}
+	th := &repeatThread{id: "rp_brief_repo", task: "build the next item in work-repo", target: 3, dir: home}
+	b.runRepeat(context.Background(), th, oaiChatReq{Model: "free", ws: captaincode.Workspace{Dir: home}})
+
+	assert.Equal(t, []string{work, work}, seen, "round 1 reads the named repository; round 2 reads it again and stops")
+	assert.Equal(t, 1, rounds, "the named repository has nothing left to build, so the loop stops after the override round")
+	assert.Contains(t, th.stopReason, "waits for you")
+
+	seen = nil
+	rounds = 0
+	b.roundBrief = func(dir string) (string, bool, string) {
+		seen = append(seen, dir)
+		return "Target now\n  P8  Keep going", false, ""
+	}
+	answers := []string{
+		"Fixed the failing auth test: the token clock was compared before refresh, so it expired mid-request.",
+		"Migrated the storage callers to the new interface and deleted the compatibility shim.",
+	}
+	b.chatFn = func(w *captureWriter) {
+		fmt.Fprint(w, answers[rounds%len(answers)])
+		rounds++
+	}
+	th = &repeatThread{id: "rp_brief_stay", task: "compare the CI in work-repo and the side-repo folder", target: 2, dir: home}
+	b.runRepeat(context.Background(), th, oaiChatReq{Model: "free", ws: captaincode.Workspace{Dir: home}})
+	assert.Equal(t, []string{home, home}, seen, "two named repositories keep the folder the loop started in")
+	assert.Equal(t, 2, rounds)
+}
+
+func BenchmarkRoutedWorkspaceNamedRepo(b *testing.B) {
+	root := b.TempDir()
+	for _, name := range []string{"home-repo", "work-repo"} {
+		if err := os.MkdirAll(filepath.Join(root, name, ".git"), 0o755); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Setenv("CAPTAIN_WORKSPACE_ROOT", root)
+	b.Setenv("EUCLID_HOME", filepath.Join(root, ".euclid-main"))
+	captaincode.ResetKnownReposForTest()
+	home := captaincode.Workspace{Dir: filepath.Join(root, "home-repo")}
+	task := "build the next item in work-repo"
+	if _, kind := routedWorkspace(home, task); kind != "move" {
+		b.Fatalf("warmup kind %q", kind)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ws, kind := routedWorkspace(home, task)
+		if kind != "move" || filepath.Base(ws.Dir) != "work-repo" {
+			b.Fatalf("kind %q dir %s", kind, ws.Dir)
+		}
+	}
+}
+
 func BenchmarkFormatRepeatBriefContext(b *testing.B) {
 	text := strings.Repeat("Target now\n  P8  Start each round from the brief.\n", 40)
 	b.ReportAllocs()

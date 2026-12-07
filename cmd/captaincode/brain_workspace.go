@@ -119,6 +119,34 @@ func defaultWorkspace() captaincode.Workspace {
 	return ws
 }
 
+// routedWorkspace is the workspace one task runs in, without the
+// origin-folder announcement. kind is "move" when the worker changes
+// folder, "alongside" when other brains are read beside the start
+// folder, or "" when nothing moves. followTask and the /repeat brief
+// both use this, so the brief is the roadmap of the folder the round
+// runs in.
+func routedWorkspace(ws captaincode.Workspace, task string) (captaincode.Workspace, string) {
+	// A decision record runs where it was signed for: the signature binds
+	// that folder, and the record prompt names the worktree and branch
+	// itself. A question that mentions another project by name ("profile 8
+	// of <other repo>") moved an answer's record into that project (9 Nov).
+	if isRecordTask(task) {
+		return ws, ""
+	}
+	refs := captaincode.RepoRefs(task, ws.Dir)
+	switch len(refs) {
+	case 0:
+		return ws, ""
+	case 1:
+		if captaincode.RepoNamedFirmly(task, refs[0]) {
+			ws.Dir = refs[0]
+			return ws, "move"
+		}
+	}
+	ws.Brains = refs
+	return ws, "alongside"
+}
+
 // followTask moves the workspace to the repository the task names, when it
 // names exactly one other than the TUI's own: the worker runs there and
 // that repository's brain is the one read and written. Several named: the
@@ -127,34 +155,20 @@ func defaultWorkspace() captaincode.Workspace {
 // elsewhere must never be a surprise. A name spelt only as prose ("Buzz
 // Finance" for acme-ledger) does not move the worker (RepoNamedFirmly).
 func (b *brain) followTask(ws captaincode.Workspace, task string) captaincode.Workspace {
-	// A decision record runs where it was signed for: the signature binds
-	// that folder, and the record prompt names the worktree and branch
-	// itself. A question that mentions another project by name ("profile 8
-	// of <other repo>") moved an answer's record into that project (9 Nov).
-	if isRecordTask(task) {
-		return ws
-	}
-	refs := captaincode.RepoRefs(task, ws.Dir)
-	switch len(refs) {
-	case 0:
-		return ws
-	case 1:
-		if !captaincode.RepoNamedFirmly(task, refs[0]) {
-			break // named in passing: read its brain alongside, below
+	next, kind := routedWorkspace(ws, task)
+	switch kind {
+	case "move":
+		fmt.Printf("captain brain: task names %s - the worker runs there, its brain reads and writes\n", next.Dir)
+		b.pushActivity(activity{Dir: ws.Dir, Kind: "route", Leg: "workspace", Model: filepath.Base(next.Dir),
+			Text: "task names " + filepath.Base(next.Dir) + " - worker and memory move there"})
+	case "alongside":
+		names := make([]string, 0, len(next.Brains))
+		for _, r := range next.Brains {
+			names = append(names, filepath.Base(r))
 		}
-		fmt.Printf("captain brain: task names %s - the worker runs there, its brain reads and writes\n", refs[0])
-		b.pushActivity(activity{Dir: ws.Dir, Kind: "route", Leg: "workspace", Model: filepath.Base(refs[0]),
-			Text: "task names " + filepath.Base(refs[0]) + " - worker and memory move there"})
-		ws.Dir = refs[0]
-		return ws
+		fmt.Printf("captain brain: task names %s - their brains are read alongside %s\n", strings.Join(names, ", "), ws.Dir)
+		b.pushActivity(activity{Dir: ws.Dir, Kind: "route", Leg: "workspace", Model: "brains",
+			Text: "task names " + strings.Join(names, ", ") + " - their memory is read here"})
 	}
-	names := make([]string, 0, len(refs))
-	for _, r := range refs {
-		names = append(names, filepath.Base(r))
-	}
-	fmt.Printf("captain brain: task names %s - their brains are read alongside %s\n", strings.Join(names, ", "), ws.Dir)
-	b.pushActivity(activity{Dir: ws.Dir, Kind: "route", Leg: "workspace", Model: "brains",
-		Text: "task names " + strings.Join(names, ", ") + " - their memory is read here"})
-	ws.Brains = refs
-	return ws
+	return next
 }
