@@ -61,7 +61,8 @@ type oaiChatReq struct {
 // stripping - which is where workflow syntax has to be detected. A /repeat
 // round appends a record after the round contract: the decision list, earlier
 // rounds, and the roadmap brief. That record is for the worker. It is not a
-// new ask, so it cannot grant a publish, a lane, a pool, or a skill.
+// new ask, so it cannot grant a publish, a lane, a pool, or a skill, and it
+// cannot turn the round into a title.
 func lastUserRaw(msgs []oaiMessage) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "user" || msgs[i].Role == "" {
@@ -91,7 +92,11 @@ func isTitleTurn(msgs []oaiMessage) bool {
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "user" || msgs[i].Role == "" {
-			return strings.Contains(messageText(msgs[i].Content), titleMarker)
+			// The loop record is not the request's framing. A title marker
+			// quoted in the brief or an earlier round must not make the
+			// round a title (the same class of miss as 12 September 2026,
+			// when a marker in an old turn did).
+			return strings.Contains(taskBeforeRepeatBrief(messageText(msgs[i].Content)), titleMarker)
 		}
 	}
 	return false
@@ -556,31 +561,37 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	if i := lastUserIndex(req.Messages); i >= 0 {
 		if raw0 := messageText(req.Messages[i].Content); raw0 != "" {
-			if canon := captaincode.CanonicalLegWords(raw0); canon != raw0 {
-				req.Messages[i].Content, _ = json.Marshal(canon)
+			// Rewrite the task only. The loop record stays byte for byte:
+			// a route word in the brief or an earlier round is not a new ask,
+			// and it must not be renamed before the worker reads it.
+			head, record := splitRoundRecord(raw0)
+			if canon := captaincode.CanonicalLegWords(head); canon != head {
+				head = canon
 				if (req.Model == "" || req.Model == "auto") && !isTitleTurn(req.Messages) {
-					if f := captaincode.LeadingForced(canon); f != "" && f != "team" && f != "frontier" {
+					if f := captaincode.LeadingForced(head); f != "" && f != "team" && f != "frontier" {
 						req.Model = f
 					}
 				}
-				raw0 = canon
 			}
-			if hoisted := captaincode.HoistLeading(raw0); hoisted != raw0 {
-				req.Messages[i].Content, _ = json.Marshal(hoisted)
+			if hoisted := captaincode.HoistLeading(head); hoisted != head {
+				head = hoisted
 				// model=frontier is the plugin's reading of the same head; once
 				// /frontier is hoisted past a leg, that leg is what runs.
 				if (req.Model == "" || req.Model == "auto" || req.Model == "frontier") && !isTitleTurn(req.Messages) {
-					if f := captaincode.LeadingForced(hoisted); f != "" {
+					if f := captaincode.LeadingForced(head); f != "" {
 						fmt.Printf("captain brain: modifiers hoisted → %s forced by the turn's head\n", f)
 						req.Model = f
 					}
 				}
 			}
+			if head+record != raw0 {
+				req.Messages[i].Content, _ = json.Marshal(head + record)
+			}
 			// A frontend that sends every turn as model=auto (the OpenCode 2
 			// port) leaves /team and /frontier in the text. Read them there,
 			// as the plugin did when it set the model from the same head.
 			if (req.Model == "" || req.Model == "auto") && !isTitleTurn(req.Messages) {
-				if f := captaincode.LeadingForced(messageText(req.Messages[i].Content)); f == "team" || f == "frontier" {
+				if f := captaincode.LeadingForced(head); f == "team" || f == "frontier" {
 					req.Model = f
 				}
 			}
@@ -935,16 +946,22 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// connection). Delivered answers are never replayed: asking again after
 	// you SAW the answer means run it again. Nor is a run cut off by ctrl+c
 	// preserved: the user stopped it, and a resend means run it.
-	if orphan, ok := findAbandonedAnswer(req.ws.Dir, lastUserTurn(prompt)); ok {
-		fmt.Printf("captain brain: serving preserved answer %s (previous request abandoned mid-run)\n", orphan.ID)
-		emit, _, finish := newCompletionWriter(w, req, string(leg))
-		defer finish() // idempotent; a missed teardown feeds the keepalive-panic class
-		emit(fmt.Sprintf("[captain: recovered - your previous request for this dropped before %s finished; this is that answer (%s)]\n\n",
-			strings.Join(orphan.Legs, "+"), orphan.ID))
-		emit(orphan.Output)
-		finish()
-		markAnswerDelivered(orphan.ID)
-		return
+	// A user who resends the same task gets an answer the last client never
+	// saw. A /repeat round is not that resend: every round shares the task
+	// text, and serving the orphan would skip the round. The in-memory
+	// dedupe above already skips internal turns for the same reason.
+	if !req.internal {
+		if orphan, ok := findAbandonedAnswer(req.ws.Dir, lastUserTurn(prompt)); ok {
+			fmt.Printf("captain brain: serving preserved answer %s (previous request abandoned mid-run)\n", orphan.ID)
+			emit, _, finish := newCompletionWriter(w, req, string(leg))
+			defer finish() // idempotent; a missed teardown feeds the keepalive-panic class
+			emit(fmt.Sprintf("[captain: recovered - your previous request for this dropped before %s finished; this is that answer (%s)]\n\n",
+				strings.Join(orphan.Legs, "+"), orphan.ID))
+			emit(orphan.Output)
+			finish()
+			markAnswerDelivered(orphan.ID)
+			return
+		}
 	}
 
 	if !titleReq {

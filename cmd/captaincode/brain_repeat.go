@@ -332,24 +332,38 @@ const (
 	repeatBriefOverrideLead = "[captain] This round is the one a new /repeat runs when every open item waits for you."
 )
 
-// taskBeforeRepeatBrief is the task a route may read. The round contract
-// is the first block the loop adds. The decision list, earlier rounds and
-// the brief follow it. A repository name in those blocks is dropped, and so
-// is a publish, a lane, a pool, or a skill named only there. Text before the
-// first block stays, so the task's own repository and its own ask still
-// count. A brief pasted with no contract still cuts at its own lead.
-func taskBeforeRepeatBrief(task string) string {
+// splitRoundRecord splits a turn into the task and the loop record.
+// The record starts at the round contract, or at a brief lead when the
+// contract is absent. The record is returned unchanged, including the
+// newline in front of it. A turn with no record has an empty record.
+func splitRoundRecord(raw string) (head, record string) {
 	cut := -1
 	for _, marker := range []string{roundContract, repeatBriefLead, repeatBriefOverrideLead} {
-		i := strings.Index(task, marker)
+		i := strings.Index(raw, marker)
 		if i >= 0 && (cut < 0 || i < cut) {
 			cut = i
 		}
 	}
 	if cut < 0 {
+		return raw, ""
+	}
+	return raw[:cut], raw[cut:]
+}
+
+// taskBeforeRepeatBrief is the task a route may read. The round contract
+// is the first block the loop adds. The decision list, earlier rounds and
+// the brief follow it. A repository name in those blocks is dropped, and so
+// is a publish, a lane, a pool, or a skill named only there. The record
+// also cannot make the round a title, and slash rewriting leaves it as
+// written. Text before the first block stays, so the task's own repository
+// and its own ask still count. A brief pasted with no contract still cuts
+// at its own lead.
+func taskBeforeRepeatBrief(task string) string {
+	head, record := splitRoundRecord(task)
+	if record == "" {
 		return task
 	}
-	return strings.TrimSpace(task[:cut])
+	return strings.TrimSpace(head)
 }
 
 // roundBriefFor is the brief one /repeat round starts from. A test seam

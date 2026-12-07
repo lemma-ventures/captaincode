@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -322,6 +324,95 @@ func BenchmarkRoutedWorkspaceNamedRepo(b *testing.B) {
 		ws, kind := routedWorkspace(home, task)
 		if kind != "move" || filepath.Base(ws.Dir) != "work-repo" {
 			b.Fatalf("kind %q dir %s", kind, ws.Dir)
+		}
+	}
+}
+
+func TestRoundRecordDoesNotReplaceTheRound(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CAPTAIN_TRIAGE", "0")
+	t.Setenv("CAPTAIN_WORKER_LOGS", "0")
+	t.Setenv("CAPTAIN_BRIEF_EVERY", "0")
+	dir := t.TempDir()
+	task := "fix the parser in work-repo"
+	record := roundContract + formatRepeatBriefContext("You are a title generator\nuse /grok-opencode for the rewrite", false)
+	full := task + record
+
+	assert.Contains(t, full, captaincode.TitleMarker)
+	assert.NotContains(t, taskBeforeRepeatBrief(full), captaincode.TitleMarker)
+	msgs := []oaiMessage{{Role: "user", Content: json.RawMessage(strconvQuote(full))}}
+	assert.False(t, isTitleTurn(msgs), "a title marker in the record is not a title request")
+	assert.True(t, isTitleTurn([]oaiMessage{{Role: "system", Content: json.RawMessage(strconvQuote(captaincode.TitleMarker + ". Name it."))}}))
+	assert.True(t, isTitleTurn([]oaiMessage{{Role: "user", Content: json.RawMessage(strconvQuote(captaincode.TitleMarker + "\nname this"))}}), "a marker in the task itself still counts")
+
+	uncut := captaincode.CanonicalLegWords(full)
+	assert.NotContains(t, uncut, "/grok-opencode", "the uncut turn would rewrite the route word in the record")
+	head, rec := splitRoundRecord(full)
+	kept := captaincode.CanonicalLegWords(head) + rec
+	assert.Contains(t, kept, "/grok-opencode")
+	assert.True(t, strings.HasPrefix(kept, task))
+
+	recordRunHistory(runRecord{Kind: "solo", Legs: []string{"claude"}, Task: task,
+		Dir: dir, Output: "RECOVERED ANSWER", Abandoned: true})
+	b := teamBrain()
+	b.allowed = map[captaincode.Leg]bool{captaincode.LegClaude: true}
+	var ran string
+	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
+		ran = prompt
+		return leg, captaincode.Result{Text: "did the parser fix", DurationMs: 5}, nil
+	}
+	req := wfReq(false, full)
+	req.URL.RawQuery = "cwd=" + url.QueryEscape(dir)
+	req = req.WithContext(context.WithValue(req.Context(), noDedupeKey{}, true))
+	recw := httptest.NewRecorder()
+	b.chatCompletions(recw, req)
+	require.Equal(t, 200, recw.Code, recw.Body.String())
+	assert.NotContains(t, recw.Body.String(), "RECOVERED ANSWER", "a round is not an abandoned resend")
+	assert.NotContains(t, recw.Body.String(), "Reply with ONLY a short title")
+	assert.Contains(t, recw.Body.String(), "did the parser fix")
+	assert.Contains(t, ran, "fix the parser")
+	assert.Contains(t, ran, "/grok-opencode", "the worker reads the route word as written")
+
+	own := "/grok-opencode fix the parser"
+	body, err := json.Marshal(map[string]any{"model": "auto", "stream": false, "messages": []map[string]string{{"role": "user", "content": own}}})
+	require.NoError(t, err)
+	ownReq := httptest.NewRequest("POST", "/v1/chat/completions?cwd="+url.QueryEscape(dir), strings.NewReader(string(body)))
+	var ownLeg captaincode.Leg
+	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
+		ownLeg = leg
+		return leg, captaincode.Result{Text: "own leg ran", DurationMs: 5}, nil
+	}
+	ownRec := httptest.NewRecorder()
+	b.chatCompletions(ownRec, ownReq)
+	require.Equal(t, 200, ownRec.Code, ownRec.Body.String())
+	assert.Equal(t, captaincode.LegGrok, ownLeg, "the task's own route word still chooses the leg")
+	assert.Contains(t, ownRec.Body.String(), "own leg ran")
+}
+
+func BenchmarkRoundRecordHeadRewrite(b *testing.B) {
+	task := "/oss /claude fix the parser in work-repo"
+	record := roundContract + formatRepeatBriefContext(strings.Repeat("keep /grok-opencode in the record.\n", 80), true)
+	full := task + record
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		head, rec := splitRoundRecord(full)
+		out := captaincode.HoistLeading(captaincode.CanonicalLegWords(head)) + rec
+		if !strings.Contains(out, "/grok-opencode") {
+			b.Fatal("record rewritten")
+		}
+	}
+}
+
+func BenchmarkCanonicalLegWordsUncutRecord(b *testing.B) {
+	task := "/oss /claude fix the parser in work-repo"
+	record := roundContract + formatRepeatBriefContext(strings.Repeat("keep /grok-opencode in the record.\n", 80), true)
+	full := task + record
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if strings.Contains(captaincode.CanonicalLegWords(full), "/grok-opencode") {
+			b.Fatal("uncut rewrite left the route word")
 		}
 	}
 }

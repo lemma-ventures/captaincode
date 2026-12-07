@@ -178,7 +178,7 @@ plain sentences from the compaction leg on top of the facts
 A `/repeat` round starts from the current brief of the repository that round
 runs in. A task that names one other repository reads that repository. A
 mention, two names, or a decision record keep the folder the loop started in.
-A name in the brief, the round contract, the decision list, or an earlier round does not move the worker. Routing keeps the task only. A word in that record does not grant a publish, a lane, a pool, or a skill.
+A name in the brief, the round contract, the decision list, or an earlier round does not move the worker. Routing keeps the task only. A word in that record does not grant a publish, a lane, a pool, or a skill. The record does not make the round a title, a route word in it stays as written, and a round is not replaced by an abandoned answer of the same task.
 The round takes the next item that does not wait for you. The loop stops and
 says why when nothing can start:
 every open item waits for you, is blocked, waits on another item, or is only
