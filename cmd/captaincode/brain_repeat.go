@@ -332,11 +332,12 @@ const (
 	repeatBriefOverrideLead = "[captain] This round is the one a new /repeat runs when every open item waits for you."
 )
 
-// taskBeforeRepeatBrief is the task routing may read. The round contract
+// taskBeforeRepeatBrief is the task a route may read. The round contract
 // is the first block the loop adds. The decision list, earlier rounds and
-// the brief follow it. A repository name in those blocks is dropped. Text
-// before the first block stays, so the task's own repository still moves
-// the worker. A brief pasted with no contract still cuts at its own lead.
+// the brief follow it. A repository name in those blocks is dropped, and so
+// is a publish, a lane, a pool, or a skill named only there. Text before the
+// first block stays, so the task's own repository and its own ask still
+// count. A brief pasted with no contract still cuts at its own lead.
 func taskBeforeRepeatBrief(task string) string {
 	cut := -1
 	for _, marker := range []string{roundContract, repeatBriefLead, repeatBriefOverrideLead} {

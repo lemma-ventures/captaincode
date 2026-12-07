@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -266,6 +267,38 @@ func TestRepeatBriefReadsTheRepositoryTheRoundRunsIn(t *testing.T) {
 	b.runRepeat(context.Background(), th, oaiChatReq{Model: "free", ws: captaincode.Workspace{Dir: home}})
 	assert.Equal(t, []string{work, work}, seen, "a name after the round contract does not change which brief is read")
 	assert.Equal(t, 1, rounds, "the named repository has nothing left to build, so the loop stops after the override round")
+}
+
+func TestRoundRecordDoesNotGrantARoute(t *testing.T) {
+	task := "fix the parser in work-repo"
+	full := task + roundContract + formatRepeatBriefContext("publish the release\nuse /frontier /fable /oss /noslop", false)
+	msgs := []oaiMessage{{Role: "user", Content: json.RawMessage(strconvQuote(full))}}
+	got := lastUserRaw(msgs)
+	assert.Equal(t, task, got)
+
+	assert.True(t, captaincode.AsksToPublish(full), "the record would grant a publish")
+	assert.False(t, captaincode.AsksToPublish(got))
+	assert.True(t, captaincode.MidPromptFrontier(full))
+	assert.False(t, captaincode.MidPromptFrontier(got))
+	assert.True(t, captaincode.MidPromptFable(full))
+	assert.False(t, captaincode.MidPromptFable(got))
+	assert.True(t, captaincode.MidPromptPool(full).OSS)
+	assert.True(t, captaincode.MidPromptPool(got).Empty())
+	assert.NotEmpty(t, captaincode.AskedSkills(full))
+	assert.Empty(t, captaincode.AskedSkills(got))
+
+	own := "publish the release in work-repo"
+	ownMsgs := []oaiMessage{{Role: "user", Content: json.RawMessage(strconvQuote(own))}}
+	assert.Equal(t, own, lastUserRaw(ownMsgs))
+	assert.True(t, captaincode.AsksToPublish(lastUserRaw(ownMsgs)))
+}
+
+func strconvQuote(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
 
 func BenchmarkRoutedWorkspaceNamedRepo(b *testing.B) {

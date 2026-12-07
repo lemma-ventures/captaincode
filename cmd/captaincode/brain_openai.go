@@ -58,11 +58,14 @@ type oaiChatReq struct {
 }
 
 // lastUserRaw returns the last user turn exactly as typed - before directive
-// stripping - which is where workflow syntax has to be detected.
+// stripping - which is where workflow syntax has to be detected. A /repeat
+// round appends a record after the round contract: the decision list, earlier
+// rounds, and the roadmap brief. That record is for the worker. It is not a
+// new ask, so it cannot grant a publish, a lane, a pool, or a skill.
 func lastUserRaw(msgs []oaiMessage) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "user" || msgs[i].Role == "" {
-			return strings.TrimSpace(messageText(msgs[i].Content))
+			return taskBeforeRepeatBrief(strings.TrimSpace(messageText(msgs[i].Content)))
 		}
 	}
 	return ""
