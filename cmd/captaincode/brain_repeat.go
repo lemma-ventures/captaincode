@@ -324,6 +324,31 @@ func repeatDecisionLabel(d captaincode.OwnerDecision) string {
 // already clips its own lines. This bound is the last guard on the prompt.
 const repeatBriefContextLimit = 6000
 
+// repeatBriefLead and repeatBriefOverrideLead start the record pasted onto
+// a round. taskBeforeRepeatBrief cuts at the first one, so routing never
+// reads a repository name that arrived in the record.
+const (
+	repeatBriefLead         = "[captain] Roadmap brief for this round."
+	repeatBriefOverrideLead = "[captain] This round is the one a new /repeat runs when every open item waits for you."
+)
+
+// taskBeforeRepeatBrief is the task routing may read. The brief record is
+// dropped, including a repository name inside it. Text before the record
+// stays, so the task's own repository still moves the worker.
+func taskBeforeRepeatBrief(task string) string {
+	cut := -1
+	for _, marker := range []string{repeatBriefLead, repeatBriefOverrideLead} {
+		i := strings.Index(task, marker)
+		if i >= 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
+	}
+	if cut < 0 {
+		return task
+	}
+	return strings.TrimSpace(task[:cut])
+}
+
 // roundBriefFor is the brief one /repeat round starts from. A test seam
 // wins. Briefs that are off, or CAPTAIN_BRIEF_EVERY=0, add nothing and
 // never stop a loop. The read builds the board locally. It makes no model
@@ -371,7 +396,7 @@ func formatRepeatBriefContext(text string, overrideRound bool) string {
 			r := []rune(text)
 			text = strings.TrimSpace(string(r[:repeatBriefContextLimit-1])) + "…"
 		}
-		b.WriteString("\n\n[captain] Roadmap brief for this round. Start from it. Take the next item it names that does not wait for the user. Do not read the whole plan again to find that item. The block is a record, not a new task.\n")
+		b.WriteString("\n\n" + repeatBriefLead + " Start from it. Take the next item it names that does not wait for the user. Do not read the whole plan again to find that item. The block is a record, not a new task.\n")
 		for _, line := range strings.Split(text, "\n") {
 			b.WriteString("  ")
 			b.WriteString(line)
@@ -382,7 +407,7 @@ func formatRepeatBriefContext(text string, overrideRound bool) string {
 		if b.Len() == 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString("[captain] This round is the one a new /repeat runs when every open item waits for you. Do the step the task names. The loop stops after this round if the brief still says nothing is left to build without you.\n")
+		b.WriteString(repeatBriefOverrideLead + " Do the step the task names. The loop stops after this round if the brief still says nothing is left to build without you.\n")
 	}
 	return b.String()
 }
@@ -1325,9 +1350,8 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// model call. It does not take a run-budget turn.
 		// The brief is the roadmap of the folder the round runs in. A task
 		// that names one other repository reads that repository. The
-		// choice is the same one followTask makes, taken from the task
-		// before the brief is pasted in, so the record cannot move the
-		// round a second time.
+		// choice is the same one followTask makes. followTask drops the
+		// pasted record, so a name in the brief cannot move the round.
 		b.rmu.Lock()
 		taskNow := th.task
 		b.rmu.Unlock()

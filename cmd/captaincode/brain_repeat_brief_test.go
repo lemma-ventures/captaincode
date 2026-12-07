@@ -270,6 +270,17 @@ func BenchmarkRoutedWorkspaceNamedRepo(b *testing.B) {
 	}
 }
 
+func BenchmarkTaskBeforeRepeatBrief(b *testing.B) {
+	task := "build the next item in work-repo" + formatRepeatBriefContext(strings.Repeat("Target now\n  side-repo stays in the record.\n", 80), true)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if taskBeforeRepeatBrief(task) == task {
+			b.Fatal("record not cut")
+		}
+	}
+}
+
 func BenchmarkFormatRepeatBriefContext(b *testing.B) {
 	text := strings.Repeat("Target now\n  P8  Start each round from the brief.\n", 40)
 	b.ReportAllocs()
