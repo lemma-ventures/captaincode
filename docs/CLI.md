@@ -176,8 +176,9 @@ plain sentences from the compaction leg on top of the facts
 `~/.captaincode/briefs`, one private file per repository.
 
 A `/repeat` round starts from the current brief. It takes the next item that
-does not wait for you. The loop stops and says why when every open item waits
-for you, is blocked or is only proposed. A new `/repeat` runs one more round.
+does not wait for you. The loop stops and says why when nothing can start:
+every open item waits for you, is blocked, waits on another item, or is only
+proposed, or every item is completed or already built. A new `/repeat` runs one more round.
 `CAPTAIN_BRIEF_EVERY=0` turns that start and that stop off.
 
 Captain also writes the repository's roadmap summary,

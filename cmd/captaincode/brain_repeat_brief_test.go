@@ -149,6 +149,48 @@ func TestRepeatRoundBriefStopsOnlyWhenNothingIsBuildable(t *testing.T) {
 	assert.False(t, waits, "a missing roadmap does not stop a loop")
 }
 
+func TestRepeatRoundBriefStopsWhenNothingCanStart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CAPTAIN_EUCLID", "0")
+	t.Setenv(captaincode.DecisionsDirEnv, filepath.Join(home, "decisions"))
+	t.Setenv(captaincode.BriefsDirEnv, filepath.Join(home, "briefs"))
+	repo := filepath.Join(home, "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "docs"), 0o755))
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q", "-b", "main")
+	write := func(plan string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "docs", "ROADMAP.md"), []byte(plan), 0o644))
+	}
+	header := "| ID | Item | Status |\n|---|---|---|\n"
+	write(header + "| B1 | Wait for the vendor | blocked on the vendor |\n")
+	git("add", "--", "docs/ROADMAP.md")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "docs: plan")
+
+	_, waits, why := repeatRoundBrief(context.Background(), repo)
+	assert.True(t, waits, "a blocked item is not work a round can start")
+	assert.Contains(t, why, "blocked")
+
+	write(header + "| D1 | Built work | implemented |\n")
+	_, waits, why = repeatRoundBrief(context.Background(), repo)
+	assert.True(t, waits, "an item that is already built is not work a round can start")
+	assert.Contains(t, why, "already built")
+
+	write(header + "| C1 | Closed work | done |\n")
+	_, waits, why = repeatRoundBrief(context.Background(), repo)
+	assert.True(t, waits)
+	assert.Contains(t, why, "completed")
+
+	write(header + "| R1 | Ready work | next |\n")
+	_, waits, _ = repeatRoundBrief(context.Background(), repo)
+	assert.False(t, waits, "a backlog item that can start keeps the loop running")
+}
+
 func BenchmarkFormatRepeatBriefContext(b *testing.B) {
 	text := strings.Repeat("Target now\n  P8  Start each round from the brief.\n", 40)
 	b.ReportAllocs()
