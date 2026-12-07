@@ -155,8 +155,9 @@ func routedWorkspace(ws captaincode.Workspace, task string) (captaincode.Workspa
 // elsewhere must never be a surprise. A name spelt only as prose ("Buzz
 // Finance" for acme-ledger) does not move the worker (RepoNamedFirmly).
 func (b *brain) followTask(ws captaincode.Workspace, task string) captaincode.Workspace {
-	// Drop the pasted roadmap brief before choosing a folder. A name in
-	// that record must not move the worker, and must not cancel a move
+	// Drop the round contract and every block after it before choosing a
+	// folder. A name in the decision list, an earlier round, or the
+	// roadmap brief must not move the worker, and must not cancel a move
 	// the task itself asked for.
 	next, kind := routedWorkspace(ws, taskBeforeRepeatBrief(task))
 	switch kind {

@@ -325,19 +325,21 @@ func repeatDecisionLabel(d captaincode.OwnerDecision) string {
 const repeatBriefContextLimit = 6000
 
 // repeatBriefLead and repeatBriefOverrideLead start the record pasted onto
-// a round. taskBeforeRepeatBrief cuts at the first one, so routing never
-// reads a repository name that arrived in the record.
+// a round. taskBeforeRepeatBrief cuts at the first captain block, so
+// routing never reads a repository name that arrived in that block.
 const (
 	repeatBriefLead         = "[captain] Roadmap brief for this round."
 	repeatBriefOverrideLead = "[captain] This round is the one a new /repeat runs when every open item waits for you."
 )
 
-// taskBeforeRepeatBrief is the task routing may read. The brief record is
-// dropped, including a repository name inside it. Text before the record
-// stays, so the task's own repository still moves the worker.
+// taskBeforeRepeatBrief is the task routing may read. The round contract
+// is the first block the loop adds. The decision list, earlier rounds and
+// the brief follow it. A repository name in those blocks is dropped. Text
+// before the first block stays, so the task's own repository still moves
+// the worker. A brief pasted with no contract still cuts at its own lead.
 func taskBeforeRepeatBrief(task string) string {
 	cut := -1
-	for _, marker := range []string{repeatBriefLead, repeatBriefOverrideLead} {
+	for _, marker := range []string{roundContract, repeatBriefLead, repeatBriefOverrideLead} {
 		i := strings.Index(task, marker)
 		if i >= 0 && (cut < 0 || i < cut) {
 			cut = i
@@ -1350,10 +1352,11 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// model call. It does not take a run-budget turn.
 		// The brief is the roadmap of the folder the round runs in. A task
 		// that names one other repository reads that repository. The
-		// choice is the same one followTask makes. followTask drops the
-		// pasted record, so a name in the brief cannot move the round.
+		// choice is the same one followTask makes. Both drop the round
+		// contract and every block after it, so a name in the decision
+		// list, an earlier round, or the brief cannot move the round.
 		b.rmu.Lock()
-		taskNow := th.task
+		taskNow := taskBeforeRepeatBrief(th.task)
 		b.rmu.Unlock()
 		work, _ := routedWorkspace(iter.ws, taskNow)
 		briefText, waits, why := b.roundBriefFor(ctx, work.Dir)

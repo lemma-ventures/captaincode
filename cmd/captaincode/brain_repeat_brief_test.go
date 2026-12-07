@@ -243,6 +243,29 @@ func TestRepeatBriefReadsTheRepositoryTheRoundRunsIn(t *testing.T) {
 	b.runRepeat(context.Background(), th, oaiChatReq{Model: "free", ws: captaincode.Workspace{Dir: home}})
 	assert.Equal(t, []string{home, home}, seen, "two named repositories keep the folder the loop started in")
 	assert.Equal(t, 2, rounds)
+
+	seen = nil
+	rounds = 0
+	b.roundBrief = func(dir string) (string, bool, string) {
+		seen = append(seen, dir)
+		if dir == work {
+			return "Needs you\n  N1  Wait", true, "Every open item waits for you."
+		}
+		return "Target now\n  P8  Keep going", false, ""
+	}
+	b.chatFn = func(w *captureWriter) {
+		rounds++
+		fmt.Fprint(w, "Did the step in the named repository and recorded the result.")
+	}
+	th = &repeatThread{
+		id:     "rp_brief_cut",
+		task:   "build the next item in work-repo" + roundContract + "\n\nbuild the next item in side-repo",
+		target: 3,
+		dir:    home,
+	}
+	b.runRepeat(context.Background(), th, oaiChatReq{Model: "free", ws: captaincode.Workspace{Dir: home}})
+	assert.Equal(t, []string{work, work}, seen, "a name after the round contract does not change which brief is read")
+	assert.Equal(t, 1, rounds, "the named repository has nothing left to build, so the loop stops after the override round")
 }
 
 func BenchmarkRoutedWorkspaceNamedRepo(b *testing.B) {
@@ -271,7 +294,7 @@ func BenchmarkRoutedWorkspaceNamedRepo(b *testing.B) {
 }
 
 func BenchmarkTaskBeforeRepeatBrief(b *testing.B) {
-	task := "build the next item in work-repo" + formatRepeatBriefContext(strings.Repeat("Target now\n  side-repo stays in the record.\n", 80), true)
+	task := "build the next item in work-repo" + roundContract + formatRepeatBriefContext(strings.Repeat("Target now\n  side-repo stays in the record.\n", 80), true)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
