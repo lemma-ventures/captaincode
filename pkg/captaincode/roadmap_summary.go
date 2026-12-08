@@ -611,31 +611,42 @@ func summaryMovedSince(it RoadmapItem, t time.Time) bool {
 func summaryPrompt(ctx context.Context, board RoadmapBoard, job RoadmapSummaryJob, runs []RoadmapRun, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You keep the roadmap summary of the repository %s. A person reads it above the roadmap board, "+
-		"to understand what is happening in the repository now: what was done recently and what comes next.\n\n", board.Repo)
+		"to understand what the work is trying to achieve and how far it has got. The board already lists every task: "+
+		"the summary explains them, the way a paper's text explains the work it cites.\n\n", board.Repo)
 	b.WriteString("Rules:\n" +
 		"- Use only the facts below. Do not invent dates, pull request numbers, owners, results or plans.\n" +
 		"- Work that is not merged or not marked done is not done. A run that planned or proposed something did not do it.\n" +
-		"- Write plain English: short sentences, one topic per sentence, active voice, the same word for the same thing. No marketing words, no filler, no hedging.\n" +
-		"- Plain text only inside the sections: no bold, no backticks, no links, no bullet lists in the paragraphs.\n" +
-		"- Name roadmap items by their key.\n" +
+		"- Write about goals and outcomes, not tasks. Say what the project is trying to achieve, which series of tasks serves each goal, " +
+		"what each step of a series makes possible, and what is still missing. Never walk through the board item by item, " +
+		"branch by branch or merge by merge: group work by what it achieves.\n" +
+		"- Cite roadmap items like references in a paper: the key in square brackets, for example [M-17], or [M-09, M-10] for several, " +
+		"after the claim they support. Cite only keys listed under ITEMS. A citation replaces the task's title: do not paraphrase the title too.\n" +
+		"- Cite pull requests as #123. Do not name branches or worktrees; say what the unmerged work is for.\n" +
+		"- Write plain English: short sentences, active voice, the same word for the same thing. No marketing words, no filler, no hedging.\n" +
+		"- Plain text only inside the sections: no bold, no backticks, no Markdown links, no bullet lists in the paragraphs.\n" +
+		"- Expand an internal code name the first time it appears, when the facts say what it means; otherwise cite its card instead of naming it.\n" +
 		"- Do not restate the board's column counts or the branch the board reads: the page shows both.\n" +
-		"- Do not write about the facts or this task (\"the facts record\", \"no data shows\", \"no pull request numbers appear\", \"the local checkout contains\"). Say what happened, or that nothing did.\n" +
+		"- Do not write about the facts or this task (\"the facts record\", \"no data shows\", \"the local checkout contains\"). Say what happened, or that nothing did.\n" +
 		"- A thread's sentence says what it delivers; do not open it with \"This stream\".\n" +
-		"- Work under UNMERGED LOCAL WORK is in progress, not done: say what it is building and on which branch, in Big picture or Next, never in Done recently.\n")
+		"- Work under UNMERGED LOCAL WORK is in progress, not done: say what it is for, in Big picture or Next, never in Done recently.\n")
 	fmt.Fprintf(&b, "- Today is %s.\n\n", now.Format("2 January 2006"))
 	if job.Had {
 		b.WriteString("The current summary is below. Rewrite Big picture, Done recently and Next so that they are true today. " +
 			"Keep what is still true. Keep the thread names unless a thread ended; add a thread only for a new stream of work.\n\n")
 	}
 	b.WriteString("Answer with the summary in exactly this format and nothing else:\n\n" +
-		"## Big picture\nOne or two paragraphs: what the project is for, the goal of this phase, where it stands.\n\n" +
-		"## Done recently\nOne or two paragraphs: what landed in the last two or three weeks, with dates and pull request numbers from the facts. " +
+		"## Big picture\nTwo or three paragraphs. First, what the project is for and the goal of the current phase: the result it must deliver and why it matters. " +
+		"Then the series of work that leads to that goal: for each, what it is trying to establish and how far it has got, citing its cards. " +
+		"End with what stands between the project and the goal today.\n\n" +
+		"## Done recently\nOne or two paragraphs: what the last two or three weeks achieved, grouped by goal: what now works or is settled that was not before, " +
+		"with dates, pull request numbers and card citations. Say what each result made possible, not only that it merged. " +
 		"Commits on the remote's main branch are landed work, also when this checkout lacks them. " +
 		"Call the repository quiet only when no run, no commit and no main-branch commit falls in those weeks.\n\n" +
-		"## Next\nOne paragraph: what comes next, in order, and what each step waits for.\n\n" +
+		"## Next\nOne paragraph: the path to the goal, in order. For each step, what it achieves, why it comes at that point, and what it waits for, " +
+		"including the owner's open questions. Cite the cards.\n\n" +
 		"## Threads\n- Name: one sentence on what this stream of work delivers.\n(2 to 6 threads; a name has at most 40 characters and no colon.)\n\n" +
 		"## Cards\n### KEY\nAbout: what the item is, in one or two sentences.\n" +
-		"Fit: how it relates to the big picture: its thread and its step of the plan.\nThread: one thread name from the list\n" +
+		"Fit: the goal of its thread, the step this item is in that series, and what the series cannot do without it.\nThread: one thread name from the list\n" +
 		"- needs KEY: why this item waits for that one\n- unlocks KEY: what finishing this item makes possible\n- with KEY: an item with the same goal\n\n")
 	if len(job.Scope) > 0 {
 		fmt.Fprintf(&b, "Write a card for each of these keys: %s. Link only to keys listed under ITEMS. Give 0 to 4 links per card.\n\n", strings.Join(job.Scope, ", "))

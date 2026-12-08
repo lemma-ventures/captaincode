@@ -297,3 +297,16 @@ func TestRoadmapSummaryNamesUnmergedLocalWorktrees(t *testing.T) {
 	job = PrepareRoadmapSummary(context.Background(), board, false, now)
 	assert.NotContains(t, job.Prompt, "UNMERGED LOCAL WORK (worktrees", "nothing in progress, no section")
 }
+
+func TestSummaryPromptAsksForGoalsAndCitations(t *testing.T) {
+	prompt := summaryPrompt(context.Background(), RoadmapBoard{Repo: "r"}, RoadmapSummaryJob{}, nil, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	for _, want := range []string{
+		"Write about goals and outcomes, not tasks.",
+		"the key in square brackets, for example [M-17]",
+		"Cite only keys listed under ITEMS.",
+		"Do not name branches or worktrees",
+	} {
+		require.Contains(t, prompt, want)
+	}
+	require.NotContains(t, prompt, "Name roadmap items by their key.")
+}
