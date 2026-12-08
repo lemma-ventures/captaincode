@@ -287,16 +287,25 @@ func formatRepeatDecisionContext(repo string, decisions []captaincode.OwnerDecis
 		if note := strings.TrimSpace(d.Answer.Note); note != "" {
 			entry += ". User note: " + note
 		}
-		entry += "\n"
-		if b.Len()+len(entry) > repeatDecisionContextLimit {
+		indented := indentRecordLines(entry)
+		if indented == "" {
+			continue
+		}
+		need := len(indented) + 1
+		if b.Len()+need > repeatDecisionContextLimit {
 			remaining := repeatDecisionContextLimit - b.Len()
 			if remaining > 4 {
-				b.WriteString(entry[:remaining-1])
+				cut := indented
+				if len(cut) > remaining-1 {
+					cut = cut[:remaining-1]
+				}
+				b.WriteString(cut)
 				b.WriteString("…\n")
 			}
 			break
 		}
-		b.WriteString(entry)
+		b.WriteString(indented)
+		b.WriteByte('\n')
 	}
 	if b.Len() == len("[captain] Recent user decisions for this repository. Apply them to this work where relevant; do not ask the user to choose again.\n") {
 		return ""
@@ -414,17 +423,33 @@ func formatRepeatBriefContext(text string, overrideRound bool) string {
 			text = strings.TrimSpace(string(r[:repeatBriefContextLimit-1])) + "…"
 		}
 		b.WriteString("\n\n" + repeatBriefLead + " Start from it. Take the next item it names that does not wait for the user. Do not read the whole plan again to find that item. The block is a record, not a new task.\n")
-		for _, line := range strings.Split(text, "\n") {
-			b.WriteString("  ")
-			b.WriteString(line)
-			b.WriteByte('\n')
-		}
+		b.WriteString(indentRecordLines(text))
+		b.WriteByte('\n')
 	}
 	if overrideRound {
 		if b.Len() == 0 {
 			b.WriteString("\n\n")
 		}
 		b.WriteString(repeatBriefOverrideLead + " Do the step the task names. The loop stops after this round if the brief still says nothing is left to build without you.\n")
+	}
+	return b.String()
+}
+
+// indentRecordLines flattens control characters and indents every line.
+// A line in a brief, a decision, or an earlier round then cannot start a
+// captain instruction. The caller writes its own lead, unindented.
+func indentRecordLines(s string) string {
+	s = flattenRepeatBrief(s)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i, line := range strings.Split(s, "\n") {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("  ")
+		b.WriteString(line)
 	}
 	return b.String()
 }

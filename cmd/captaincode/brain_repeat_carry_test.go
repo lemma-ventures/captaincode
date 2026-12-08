@@ -19,9 +19,9 @@ func TestRoundTaskCarriesEarlierRounds(t *testing.T) {
 	th.carryRound(3, "", "", "worker exited 1")
 	got := th.roundTask("")
 	for _, want := range []string{
-		"- round 1: Added the CPU hash check.",
-		"--- round 2 ---\nFINAL TWO: tests added, H100 still unavailable",
-		"--- round 3 ---\nfailed: worker exited 1",
+		"  - round 1: Added the CPU hash check.",
+		"--- round 2 ---\n  FINAL TWO: tests added, H100 still unavailable",
+		"--- round 3 ---\n  failed: worker exited 1",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("round task lacks %q:\n%s", want, got)
@@ -77,7 +77,7 @@ func TestPriorRoundsReadBackRunHistory(t *testing.T) {
 	}
 	th := &repeatThread{task: task, carried: got}
 	th.carryRound(1, "Round 1 of the new loop.", "R1", "")
-	if s := th.roundsSoFar(); !strings.Contains(s, "Round A changed the decoder.") || !strings.Contains(s, "--- round 1 ---\nR1") {
+	if s := th.roundsSoFar(); !strings.Contains(s, "Round A changed the decoder.") || !strings.Contains(s, "--- round 1 ---\n  R1") {
 		t.Errorf("the earlier run and the new loop's rounds read as one sequence:\n%s", s)
 	}
 }
