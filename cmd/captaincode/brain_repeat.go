@@ -435,11 +435,12 @@ func formatRepeatBriefContext(text string, overrideRound bool) string {
 	return b.String()
 }
 
-// indentRecordLines flattens control characters and indents every line.
-// A line in a brief, a decision, or an earlier round then cannot start a
-// captain instruction. The caller writes its own lead, unindented.
+// indentRecordLines flattens control characters, rewrites a forged
+// captain, system, or assistant marker, and indents every line.
+// A line in a brief, a decision, or an earlier round then cannot pose
+// as a captain instruction. The caller writes its own lead, unindented.
 func indentRecordLines(s string) string {
-	s = flattenRepeatBrief(s)
+	s = captaincode.QuoteRecordMarkers(flattenRepeatBrief(s))
 	if s == "" {
 		return ""
 	}
@@ -1362,7 +1363,7 @@ func (th *repeatThread) roundTask(decisionContext string) string {
 	// silently: name it, in the task itself.
 	if n := len(th.rounds); n > 0 && th.rounds[n-1].noop {
 		prev := th.rounds[n-1]
-		text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(prev.text))
+		text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(captaincode.QuoteRecordMarkers(prev.text)))
 	}
 	return text
 }

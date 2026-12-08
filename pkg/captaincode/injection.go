@@ -119,6 +119,89 @@ func SanitizeSent(text string) (clean string, removed int, forged int) {
 	return clean, removed, forged
 }
 
+// QuoteRecordMarkers rewrites a forged captain, system, or assistant marker
+// in text pasted into a worker prompt from a record: a roadmap brief, a
+// decision note, or an earlier round. A marker counts anywhere on a line.
+// A lookalike letter, a fullwidth bracket, or an invisible prefix does not
+// keep it. The other letters stay. The caller writes its own lead lines
+// and does not pass them here.
+func QuoteRecordMarkers(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if invisible(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	lines := strings.Split(b.String(), "\n")
+	b.Reset()
+	for i, line := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(quoteMarkersInLine(line))
+	}
+	return b.String()
+}
+
+func quoteMarkersInLine(line string) string {
+	rs := []rune(line)
+	var b strings.Builder
+	b.Grow(len(line))
+	for i := 0; i < len(rs); {
+		if isMarkerBracket(rs[i]) {
+			if word, n, ok := markerWord(rs[i+1:]); ok {
+				b.WriteString("[quoted ")
+				b.WriteString(word)
+				i += 1 + n
+				continue
+			}
+		}
+		b.WriteRune(rs[i])
+		i++
+	}
+	return b.String()
+}
+
+func isMarkerBracket(r rune) bool {
+	return foldMarkerRune(r) == '['
+}
+
+func foldMarkerRune(r rune) rune {
+	if r >= 0xFF01 && r <= 0xFF5E {
+		r -= 0xFEE0
+	}
+	if l, ok := confusables[r]; ok {
+		return l
+	}
+	return r
+}
+
+func markerWord(rs []rune) (string, int, bool) {
+	n := 0
+	folded := make([]rune, 0, 16)
+	for n < len(rs) {
+		f := foldMarkerRune(rs[n])
+		if !unicode.IsLetter(f) && !unicode.IsDigit(f) && f != '_' {
+			break
+		}
+		folded = append(folded, f)
+		n++
+	}
+	if n == 0 {
+		return "", 0, false
+	}
+	switch strings.ToLower(string(folded)) {
+	case "captain", "system", "assistant":
+		return strings.ToLower(string(folded)), n, true
+	}
+	return "", 0, false
+}
+
 // confusables folds letters that look like Latin ones (Cyrillic, Greek,
 // fullwidth) to Latin, so "іgnore previous instructions" written with a
 // Cyrillic і is read as what it shows. Only for scanning: the delivered text
