@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -114,31 +113,11 @@ func runPresence(args []string) error {
 		}
 		return s.Remove(args[1], args[2])
 	case "link":
-		if len(args) != 3 || !pres.ValidLabel(args[1]) {
-			return fmt.Errorf("usage: captain presence link <label> <folder>")
-		}
-		dir, e := filepath.Abs(args[2])
+		label, target, into, e := presenceLinkArgs(args[1:])
 		if e != nil {
 			return e
 		}
-		dir, e = filepath.EvalSymlinks(dir)
-		if e != nil {
-			return e
-		}
-		st, e := os.Stat(dir)
-		if e != nil || !st.IsDir() {
-			return fmt.Errorf("folder not found")
-		}
-		return s.Update(func(c *pres.Config) error {
-			if c.Folders == nil {
-				c.Folders = map[string]string{}
-			}
-			if old := c.Folders[args[1]]; old != "" && old != dir {
-				return fmt.Errorf("folder label already linked")
-			}
-			c.Folders[args[1]] = dir
-			return nil
-		})
+		return presenceLinkTarget(s, label, target, into)
 	case "origin":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: captain presence origin <origin>")
