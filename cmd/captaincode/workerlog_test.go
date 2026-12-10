@@ -210,3 +210,42 @@ func TestStatusPartsLeavesPlainStatusesAlone(t *testing.T) {
 	assert.Equal(t, "", captaincode.StatusInput("", "ignored"))
 	assert.Equal(t, "⚙ bash", captaincode.StatusInput("⚙ bash", ""), "no input, no change")
 }
+
+// Two runs of one leg in the same minute drew the same run ID: the second
+// run wrote into the first one's log and replaced its prompt file. CI saw
+// it on 8 and 10 December 2026 (TestEscalationPromptSaved found 2 prompt
+// files of 3; a repeat round and a local turn shared one log). The second
+// run now takes another name.
+func TestTwoRunsWithTheSameRunIDKeepTheirOwnLogAndPrompt(t *testing.T) {
+	home := runsHome(t)
+	suffixes := []string{"0f", "0f", "10"}
+	old := runSuffix
+	runSuffix = func() string {
+		s := suffixes[0]
+		if len(suffixes) > 1 {
+			suffixes = suffixes[1:]
+		}
+		return s
+	}
+	t.Cleanup(func() { runSuffix = old })
+	ws := captaincode.Workspace{Dir: t.TempDir()}
+
+	first := openWorkerLog(ws, "claude", "[user]\nFIRST_PROMPT_7Q2\n")
+	require.NotNil(t, first)
+	defer first.f.Close()
+	second := openWorkerLog(ws, "claude", "[user]\nSECOND_PROMPT_7Q2\n")
+	require.NotNil(t, second)
+	defer second.f.Close()
+
+	assert.True(t, strings.HasSuffix(first.path, "0f-claude.log"), "a free name is kept: %s", first.path)
+	require.NotEqual(t, first.path, second.path, "the second run gets its own log")
+	assert.Len(t, matchFiles(t, runsDir(home), ".log"), 2)
+	for path, want := range map[string]string{first.path: "FIRST_PROMPT_7Q2", second.path: "SECOND_PROMPT_7Q2"} {
+		head, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, 1, strings.Count(string(head), "# captain worker log"), "one run per log: %s", path)
+		body, err := os.ReadFile(strings.TrimSuffix(path, ".log") + ".prompt.md")
+		require.NoError(t, err)
+		assert.Contains(t, string(body), want, "each run keeps its own prompt")
+	}
+}
