@@ -260,6 +260,22 @@ func BuildRoadmapBrief(board RoadmapBoard, n int, now time.Time) RoadmapBrief {
 	return brief
 }
 
+// RoadmapFlagWaitsForYou is the flag of a board with nothing to build
+// without the user: every open item waits for the user, is blocked or is
+// only proposed. A /repeat loop stops on it (P8 step 3).
+const RoadmapFlagWaitsForYou = "waits_for_you"
+
+// WaitsForYou reports whether the brief says that nothing on the roadmap is
+// left to build without the user.
+func (b RoadmapBrief) WaitsForYou() bool {
+	for _, f := range b.Flags {
+		if f.Code == RoadmapFlagWaitsForYou {
+			return true
+		}
+	}
+	return false
+}
+
 func roadmapFlags(board RoadmapBoard, brief RoadmapBrief, runs []RoadmapRun, buildable int, now time.Time) []RoadmapFlag {
 	var flags []RoadmapFlag
 	n := len(runs)
@@ -278,7 +294,7 @@ func roadmapFlags(board RoadmapBoard, brief RoadmapBrief, runs []RoadmapRun, bui
 		}
 	}
 	if buildable == 0 && len(brief.NeedsYou)+len(brief.Proposed) > 0 {
-		flags = append(flags, RoadmapFlag{Code: "waits_for_you", Text: "Every open item waits for you, is blocked or is only proposed. A new run has nothing on the roadmap to build."})
+		flags = append(flags, RoadmapFlag{Code: RoadmapFlagWaitsForYou, Text: "Every open item waits for you, is blocked or is only proposed. A new run has nothing on the roadmap to build."})
 	}
 	worked := map[string]bool{}
 	for _, w := range brief.Worked {

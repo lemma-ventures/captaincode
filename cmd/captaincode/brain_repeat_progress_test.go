@@ -53,7 +53,7 @@ func TestRepeatStopsWhenTwoRoundsSaySameThing(t *testing.T) {
 	th := &repeatThread{id: "rp_test", task: "keep checking the backlog", target: 0}
 	b.roundSummaryFn = func(string) string { return "checked, nothing to do" }
 	rounds := 0
-	b.chatFn = func(w *captureWriter) {
+	b.chatFn = func(w *captureWriter, _ oaiChatReq) {
 		rounds++
 		fmt.Fprintf(w, "Checked the backlog. Nothing left to do: all 4 items are closed. (pass %d)", rounds)
 	}
@@ -79,7 +79,7 @@ func TestRepeatKeepsGoingWhileRoundsDiffer(t *testing.T) {
 		"Backfilled the missing migration for the priors table and re-ran the importer end to end.",
 	}
 	rounds := 0
-	b.chatFn = func(w *captureWriter) {
+	b.chatFn = func(w *captureWriter, _ oaiChatReq) {
 		fmt.Fprint(w, work[rounds])
 		rounds++
 	}
@@ -101,7 +101,7 @@ func TestRepeatStopsWhenTheRunBudgetIsSpent(t *testing.T) {
 		"Backfilled the missing migration for the priors table and re-ran the importer end to end.",
 	}
 	rounds := 0
-	b.chatFn = func(w *captureWriter) {
+	b.chatFn = func(w *captureWriter, _ oaiChatReq) {
 		fmt.Fprint(w, work[rounds%len(work)])
 		rounds++
 	}

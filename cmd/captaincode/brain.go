@@ -493,8 +493,9 @@ type brain struct {
 	// logins runs the passkey-signed CLI login repairs (brain_login_repair.go).
 	logins loginRepair
 
-	// chatFn stubs one repeat round in tests; nil → a real chatCompletions call.
-	chatFn func(w *captureWriter)
+	// chatFn stubs one repeat round in tests; nil → a real chatCompletions
+	// call. req is the round's request, so a test reads the round's prompt.
+	chatFn func(w *captureWriter, req oaiChatReq)
 	// judgeFn stubs the injection judge in tests (brain_inbox.go).
 	judgeFn func(leg captaincode.Leg, message string) (captaincode.JudgeVerdict, bool)
 	// sessionDirFn reads an opencode session's folder (brain_sentgate.go);
@@ -521,9 +522,13 @@ type brain struct {
 	// runs itself (brain_link_reference.go); a test seam.
 	referenceRunFn func(w http.ResponseWriter, r *http.Request)
 	// narrateFn stubs the step narrator in tests (brain_narrate.go).
-	narrateFn     func(task string, steps []captaincode.Step) ([]string, error)
-	rmu           sync.Mutex
-	repeats       map[string]*repeatThread // detached /repeat threads
+	narrateFn func(task string, steps []captaincode.Step) ([]string, error)
+	rmu       sync.Mutex
+	repeats   map[string]*repeatThread // detached /repeat threads
+	// briefStops holds the repositories where a /repeat loop stopped because
+	// the roadmap had nothing to build; the next /repeat there runs anyway
+	// (brain_repeat_brief.go). Guarded by rmu.
+	briefStops    map[string]bool
 	pmu           sync.Mutex
 	parallels     map[string]*parallelRun // detached /parallel runs
 	parallelConvs map[string]parallelConv // each folder's latest turn, for an out-of-band /parallel

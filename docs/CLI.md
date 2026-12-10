@@ -173,7 +173,11 @@ runs in a repository and at the end of each `/repeat` loop, with up to five
 plain sentences from the compaction leg on top of the facts
 (`CAPTAIN_BRIEF_EVERY`, `CAPTAIN_BRIEF_NARRATIVE` in
 [CONFIGURATION.md](CONFIGURATION.md)). Briefs are saved in
-`~/.captaincode/briefs`, one private file per repository.
+`~/.captaincode/briefs`, one private file per repository. Each `/repeat`
+round's prompt carries a short brief: the on-going items, the items ready to
+start and what waits for you. A loop stops before a round when every open
+item waits for you, is blocked or is only proposed, and the next `/repeat` in
+that repository runs anyway.
 
 Captain also writes the repository's roadmap summary,
 `.captaincode/roadmap-summary.md`: the big picture, what was done recently,

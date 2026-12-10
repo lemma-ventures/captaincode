@@ -233,7 +233,7 @@ func (b *brain) runQueued(w http.ResponseWriter, r *http.Request, req oaiChatReq
 				}
 			}()
 			if b.chatFn != nil { // test seam
-				b.chatFn(cap)
+				b.chatFn(cap, sub)
 				return
 			}
 			ctx := context.WithValue(r.Context(), queuedKey{}, true)

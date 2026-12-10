@@ -144,6 +144,10 @@ type repeatThread struct {
 	// awaitRecord says which decision record the loop waits for before its
 	// next round; "" when it does not wait (brain_recordfirst.go).
 	awaitRecord string
+	// briefOverride is set when the loop was typed after a loop in its
+	// repository stopped on the roadmap brief: it does not stop on the brief
+	// (brain_repeat_brief.go). Set before the loop starts, then only read.
+	briefOverride bool
 }
 
 // unit is what one record of the thread is called.
@@ -1158,6 +1162,7 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 		cancel:    cancel,
 	}
 	th.carried = priorRounds(th.dir, task, th.started)
+	th.briefOverride = b.briefOverride(th.dir)
 	b.rmu.Lock()
 	b.repeatState()[th.id] = th
 	b.rmu.Unlock()
@@ -1175,8 +1180,8 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 }
 
 // roundTask is the next round's task: the prompt as it is now, what a round
-// is, the repository's latest answered decisions, and what the earlier
-// rounds did. Called under rmu.
+// is, the repository's latest answered decisions and its roadmap brief (in
+// context), and what the earlier rounds did. Called under rmu.
 func (th *repeatThread) roundTask(decisionContext string) string {
 	text := th.task + roundContract + decisionContext + th.roundsSoFar()
 	// A round that deferred is not a state the next round may inherit
@@ -1206,6 +1211,19 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		if !b.awaitRecords(ctx, th, iter.ws.Dir, recordSkip) {
 			break
 		}
+		// The roadmap brief, read after a decision is recorded, since an
+		// answer can free an item. A loop with nothing on the roadmap to
+		// build stops here, before it spends a turn of the run budget
+		// (brain_repeat_brief.go).
+		brief := b.repeatBrief(iter.ws.Dir)
+		if brief.stop != "" && !th.briefOverride {
+			b.rmu.Lock()
+			th.stopReason = brief.stop
+			b.noteBriefStop(brief.root)
+			b.rmu.Unlock()
+			fmt.Printf("captain brain: repeat %s stopped before round %d - %s\n", th.id, i+1, brief.stop)
+			break
+		}
 		if !th.budget.take() {
 			b.rmu.Lock()
 			th.stopReason = fmt.Sprintf("run budget spent: this prompt and the loops it started ran %d turns (CAPTAIN_RUN_BUDGET)", th.budget.size())
@@ -1229,7 +1247,7 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		round := iter
 		round.Model = th.model
 		round.ws.Typed = th.typed
-		round.Messages = withRoundTask(iter.Messages, th.roundTask(decisionContext))
+		round.Messages = withRoundTask(iter.Messages, th.roundTask(decisionContext+brief.text))
 		b.rmu.Unlock()
 		rec := &captureWriter{onStatus: func(s string) {
 			b.rmu.Lock()
@@ -1250,7 +1268,7 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 				}
 			}()
 			if b.chatFn != nil { // test seam
-				b.chatFn(rec)
+				b.chatFn(rec, round)
 				return
 			}
 			b.chatCompletions(rec, chatRequestFrom(context.WithValue(ctx, turnOutcomeKey{}, outcome), round))

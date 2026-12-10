@@ -21,7 +21,7 @@ func TestRepeatControlsReachALoopFromTheTUIThatStartedIt(t *testing.T) {
 	b := teamBrain()
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	release := make(chan struct{})
-	b.chatFn = func(w *captureWriter) { <-release } // one round, held in flight
+	b.chatFn = func(w *captureWriter, _ oaiChatReq) { <-release } // one round, held in flight
 	defer close(release)
 
 	req := oaiChatReq{ws: captaincode.Workspace{Dir: ran, Origin: origin}}

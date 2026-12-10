@@ -199,7 +199,7 @@ func TestSignedQueueHoldsAPromptBehindAFreshRecord(t *testing.T) {
 func repeatRounds(b *brain, events *[]string, mu *sync.Mutex, onRound func(n int)) {
 	n := 0
 	b.roundSummaryFn = func(text string) string { return text }
-	b.chatFn = func(w *captureWriter) {
+	b.chatFn = func(w *captureWriter, _ oaiChatReq) {
 		mu.Lock()
 		n++
 		k := n
