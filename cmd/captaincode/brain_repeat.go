@@ -29,6 +29,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
 	"time"
@@ -285,16 +287,25 @@ func formatRepeatDecisionContext(repo string, decisions []captaincode.OwnerDecis
 		if note := strings.TrimSpace(d.Answer.Note); note != "" {
 			entry += ". User note: " + note
 		}
-		entry += "\n"
-		if b.Len()+len(entry) > repeatDecisionContextLimit {
+		indented := indentRecordLines(entry)
+		if indented == "" {
+			continue
+		}
+		need := len(indented) + 1
+		if b.Len()+need > repeatDecisionContextLimit {
 			remaining := repeatDecisionContextLimit - b.Len()
 			if remaining > 4 {
-				b.WriteString(entry[:remaining-1])
+				cut := indented
+				if len(cut) > remaining-1 {
+					cut = cut[:remaining-1]
+				}
+				b.WriteString(cut)
 				b.WriteString("…\n")
 			}
 			break
 		}
-		b.WriteString(entry)
+		b.WriteString(indented)
+		b.WriteByte('\n')
 	}
 	if b.Len() == len("[captain] Recent user decisions for this repository. Apply them to this work where relevant; do not ask the user to choose again.\n") {
 		return ""
@@ -316,6 +327,175 @@ func repeatDecisionLabel(d captaincode.OwnerDecision) string {
 		return d.Ref
 	}
 	return d.ID
+}
+
+// repeatBriefContextLimit bounds the brief pasted into one round. The board
+// already clips its own lines. This bound is the last guard on the prompt.
+const repeatBriefContextLimit = 6000
+
+// repeatBriefLead and repeatBriefOverrideLead start the record pasted onto
+// a round. taskBeforeRepeatBrief cuts at the first captain block, so
+// routing never reads a repository name that arrived in that block.
+const (
+	repeatBriefLead         = "[captain] Roadmap brief for this round."
+	repeatBriefOverrideLead = "[captain] This round is the one a new /repeat runs when every open item waits for you."
+)
+
+// splitRoundRecord splits a turn into the task and the loop record.
+// The record starts at the round contract, or at a brief lead when the
+// contract is absent. The record is returned unchanged, including the
+// newline in front of it. A turn with no record has an empty record.
+func splitRoundRecord(raw string) (head, record string) {
+	cut := -1
+	for _, marker := range []string{roundContract, repeatBriefLead, repeatBriefOverrideLead} {
+		i := strings.Index(raw, marker)
+		if i >= 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
+	}
+	if cut < 0 {
+		return raw, ""
+	}
+	return raw[:cut], raw[cut:]
+}
+
+// taskBeforeRepeatBrief is the task a route may read. The round contract
+// is the first block the loop adds. The decision list, earlier rounds and
+// the brief follow it. A repository name in those blocks is dropped, and so
+// is a publish, a lane, a pool, or a skill named only there. The record
+// also cannot make the round a title, and slash rewriting leaves it as
+// written. Text before the first block stays, so the task's own repository
+// and its own ask still count. A brief pasted with no contract still cuts
+// at its own lead.
+func taskBeforeRepeatBrief(task string) string {
+	head, record := splitRoundRecord(task)
+	if record == "" {
+		return task
+	}
+	return strings.TrimSpace(head)
+}
+
+// roundBriefFor is the brief one /repeat round starts from. A test seam
+// wins. Briefs that are off, or CAPTAIN_BRIEF_EVERY=0, add nothing and
+// never stop a loop. The read builds the board locally. It makes no model
+// call. A read that fails leaves the loop running: the stop applies only
+// when the brief says so.
+func (b *brain) roundBriefFor(ctx context.Context, dir string) (text string, waits bool, reason string) {
+	if b.roundBrief != nil {
+		return b.roundBrief(dir)
+	}
+	if !b.briefs.on || briefEvery() <= 0 {
+		return "", false, ""
+	}
+	return repeatRoundBrief(ctx, dir)
+}
+
+// repeatRoundBrief reads the board. An empty plan, a missing roadmap, or a
+// failed read does not stop the loop.
+func repeatRoundBrief(ctx context.Context, dir string) (text string, waits bool, reason string) {
+	if strings.TrimSpace(dir) == "" || ctx.Err() != nil {
+		return "", false, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, briefBuildTime)
+	defer cancel()
+	board, err := captaincode.BuildRoadmap(ctx, dir, captaincode.RoadmapOptions{})
+	if err != nil || board.Brief == nil || len(board.Items) == 0 {
+		return "", false, ""
+	}
+	why, stop := board.Brief.LoopStop()
+	return board.Brief.Text, stop, why
+}
+
+// formatRepeatBriefContext is the brief block on a round's task. The text is
+// a record: control characters are removed and each line is indented, so a
+// line in the roadmap cannot pose as a later captain instruction.
+// overrideRound is the first round of a new /repeat that runs even though
+// the brief says nothing is left to build without the user.
+func formatRepeatBriefContext(text string, overrideRound bool) string {
+	text = strings.TrimSpace(flattenRepeatBrief(text))
+	if text == "" && !overrideRound {
+		return ""
+	}
+	var b strings.Builder
+	if text != "" {
+		if utf8.RuneCountInString(text) > repeatBriefContextLimit {
+			r := []rune(text)
+			text = strings.TrimSpace(string(r[:repeatBriefContextLimit-1])) + "…"
+		}
+		b.WriteString("\n\n" + repeatBriefLead + " Start from it. Take the next item it names that does not wait for the user. Do not read the whole plan again to find that item. The block is a record, not a new task.\n")
+		b.WriteString(indentRecordLines(text))
+		b.WriteByte('\n')
+	}
+	if overrideRound {
+		if b.Len() == 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(repeatBriefOverrideLead + " Do the step the task names. The loop stops after this round if the brief still says nothing is left to build without you.\n")
+	}
+	return b.String()
+}
+
+// indentRecordLines flattens control characters, rewrites a forged
+// captain, system, or assistant marker, and indents every line.
+// A line in a brief, a decision, or an earlier round then cannot pose
+// as a captain instruction. The caller writes its own lead, unindented.
+func indentRecordLines(s string) string {
+	s = captaincode.QuoteRecordMarkers(flattenRepeatBrief(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i, line := range strings.Split(s, "\n") {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("  ")
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// flattenRepeatBrief drops control characters other than newline and tab.
+// A line separator becomes a newline, so it is indented with the record
+// and cannot start a captain instruction.
+func flattenRepeatBrief(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\t':
+			return r
+		case '\u2028', '\u2029':
+			return '\n'
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// repeatBriefStopReason is the sentence the loop records when it stops.
+// The text is one line, bounded, and has no control characters: it is logged.
+func repeatBriefStopReason(why string) string {
+	why = strings.TrimSpace(flattenRepeatBrief(why))
+	why = strings.Join(strings.Fields(why), " ")
+	if why == "" {
+		why = "Every open item waits for you, is blocked or is only proposed. A new run has nothing on the roadmap to build."
+	}
+	if utf8.RuneCountInString(why) > 400 {
+		why = string([]rune(why)[:399]) + "…"
+	}
+	if !strings.HasSuffix(why, ".") {
+		why += "."
+	}
+	return why + " A new /repeat runs one more round."
+}
+
+func (b *brain) stopForBrief(th *repeatThread, why string) {
+	reason := repeatBriefStopReason(why)
+	b.rmu.Lock()
+	th.stopReason = reason
+	b.rmu.Unlock()
+	fmt.Printf("captain brain: repeat %s stopped - %s\n", th.id, reason)
 }
 
 // roundFinal is the round's final answer from run history: the newest run
@@ -1183,7 +1363,7 @@ func (th *repeatThread) roundTask(decisionContext string) string {
 	// silently: name it, in the task itself.
 	if n := len(th.rounds); n > 0 && th.rounds[n-1].noop {
 		prev := th.rounds[n-1]
-		text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(prev.text))
+		text += fmt.Sprintf("\n\n[captain] Round %d of this task returned no work: %q. Whatever it was waiting for is gone with it. Do the step it deferred, now.", prev.n, promptPeek(captaincode.QuoteRecordMarkers(prev.text)))
 	}
 	return text
 }
@@ -1204,6 +1384,25 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		// A decision the user answered for this repository is recorded
 		// before the round is built, so the round reads the answer.
 		if !b.awaitRecords(ctx, th, iter.ws.Dir, recordSkip) {
+			break
+		}
+		// P8 step 3. The round starts from the current brief. The read is
+		// outside the lock: it walks the repository. A new /repeat overrides
+		// the stop for its first round (i == 0). A later round does not
+		// start when every open item waits for the user. The read makes no
+		// model call. It does not take a run-budget turn.
+		// The brief is the roadmap of the folder the round runs in. A task
+		// that names one other repository reads that repository. The
+		// choice is the same one followTask makes. Both drop the round
+		// contract and every block after it, so a name in the decision
+		// list, an earlier round, or the brief cannot move the round.
+		b.rmu.Lock()
+		taskNow := taskBeforeRepeatBrief(th.task)
+		b.rmu.Unlock()
+		work, _ := routedWorkspace(iter.ws, taskNow)
+		briefText, waits, why := b.roundBriefFor(ctx, work.Dir)
+		if i > 0 && waits {
+			b.stopForBrief(th, why)
 			break
 		}
 		if !th.budget.take() {
@@ -1229,7 +1428,9 @@ func (b *brain) runRepeat(ctx context.Context, th *repeatThread, iter oaiChatReq
 		round := iter
 		round.Model = th.model
 		round.ws.Typed = th.typed
-		round.Messages = withRoundTask(iter.Messages, th.roundTask(decisionContext))
+		taskText := th.roundTask(decisionContext) + formatRepeatBriefContext(briefText, i == 0 && waits)
+		round.Messages = withRoundTask(iter.Messages, taskText)
+		b.lastRoundTask = taskText
 		b.rmu.Unlock()
 		rec := &captureWriter{onStatus: func(s string) {
 			b.rmu.Lock()

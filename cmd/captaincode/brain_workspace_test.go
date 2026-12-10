@@ -389,6 +389,82 @@ func TestFollowTaskMovesTheWorkspaceToTheRepoTheTaskNames(t *testing.T) {
 	assert.Equal(t, qmx, ws, "its own repo is the default")
 }
 
+// The roadmap brief is pasted onto the round task. A repository name in
+// that record used to move the worker, or to cancel the one move the task
+// asked for, because followTask read the whole turn.
+func TestFollowTaskIgnoresARepositoryNamedInTheBrief(t *testing.T) {
+	root := t.TempDir()
+	for _, r := range []string{"home-repo", "work-repo", "side-repo"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, r, ".git"), 0o755))
+	}
+	t.Setenv("CAPTAIN_WORKSPACE_ROOT", root)
+	t.Setenv("EUCLID_HOME", filepath.Join(root, ".euclid-main"))
+	captaincode.ResetKnownReposForTest()
+	t.Cleanup(captaincode.ResetKnownReposForTest)
+	b := &brain{}
+	home := captaincode.Workspace{Dir: filepath.Join(root, "home-repo")}
+	work := filepath.Join(root, "work-repo")
+	side := filepath.Join(root, "side-repo")
+	brief := formatRepeatBriefContext("Not landed\n  build the next item in side-repo\n  "+side+"/docs/PLAN.md", false)
+	if moved, kind := routedWorkspace(home, "fix the parser"+brief); kind != "move" || moved.Dir != side {
+		t.Fatalf("the brief must be a name routing would follow, kind %q dir %s", kind, moved.Dir)
+	}
+
+	ws := b.followTask(home, "build the next item in work-repo"+brief)
+	assert.Equal(t, work, ws.Dir, "the task's repository still wins")
+	assert.Empty(t, ws.Brains, "the brief's repository is not a second name")
+
+	ws = b.followTask(home, "fix the parser"+brief)
+	assert.Equal(t, home.Dir, ws.Dir, "a name that exists only in the brief does not move the worker")
+	assert.Empty(t, ws.Brains)
+
+	over := formatRepeatBriefContext("", true) + "build the next item in side-repo"
+	ws = b.followTask(home, "fix the parser"+over)
+	assert.Equal(t, home.Dir, ws.Dir, "the override record is dropped too")
+	assert.Empty(t, ws.Brains)
+
+	assert.Equal(t, work, b.followTask(home, "build the next item in work-repo").Dir, "a task with no brief still moves")
+}
+
+// The round contract, the decision list and earlier-round reports are
+// pasted after the task. A repository name in those blocks used to move
+// the worker, or cancel the move the task asked for. The brief is read
+// from the task alone, so the worker has to run in that same folder.
+func TestFollowTaskIgnoresARepositoryNamedAfterTheRoundContract(t *testing.T) {
+	root := t.TempDir()
+	for _, r := range []string{"home-repo", "work-repo", "side-repo"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, r, ".git"), 0o755))
+	}
+	t.Setenv("CAPTAIN_WORKSPACE_ROOT", root)
+	t.Setenv("EUCLID_HOME", filepath.Join(root, ".euclid-main"))
+	captaincode.ResetKnownReposForTest()
+	t.Cleanup(captaincode.ResetKnownReposForTest)
+	b := &brain{}
+	home := captaincode.Workspace{Dir: filepath.Join(root, "home-repo")}
+	work := filepath.Join(root, "work-repo")
+	side := filepath.Join(root, "side-repo")
+	suffix := roundContract +
+		"\n\n[captain] Recent user decisions for this repository. Apply them to this work where relevant; do not ask the user to choose again.\n" +
+		"- P8: build the next item in side-repo\n" +
+		"\n\n[captain] Earlier rounds of this loop.\n\n--- round 1 ---\nbuild the next item in side-repo\n" +
+		formatRepeatBriefContext("Not landed\n  build the next item in side-repo\n  "+side+"/docs/PLAN.md", false)
+	if moved, kind := routedWorkspace(home, "fix the parser"+suffix); kind != "move" || moved.Dir != side {
+		t.Fatalf("the suffix must be a name routing would follow, kind %q dir %s", kind, moved.Dir)
+	}
+	if _, kind := routedWorkspace(home, "build the next item in work-repo"+suffix); kind != "alongside" {
+		t.Fatalf("two firm names must cancel the move, kind %q", kind)
+	}
+
+	assert.Equal(t, "build the next item in work-repo", taskBeforeRepeatBrief("build the next item in work-repo"+suffix))
+	ws := b.followTask(home, "build the next item in work-repo"+suffix)
+	assert.Equal(t, work, ws.Dir, "the task's repository still wins")
+	assert.Empty(t, ws.Brains, "a later block is not a second name")
+
+	ws = b.followTask(home, "fix the parser"+suffix)
+	assert.Equal(t, home.Dir, ws.Dir, "a name that exists only after the round contract does not move the worker")
+	assert.Empty(t, ws.Brains)
+}
+
 // A long prompt in project-a that weighed "Acme Ledger execution model" among its
 // perspectives moved every /repeat round into a acme-ledger worktree
 // (2026-10-24). A name spelt as prose, not as the folder, is a mention: its

@@ -175,6 +175,16 @@ plain sentences from the compaction leg on top of the facts
 [CONFIGURATION.md](CONFIGURATION.md)). Briefs are saved in
 `~/.captaincode/briefs`, one private file per repository.
 
+A `/repeat` round starts from the current brief of the repository that round
+runs in. A task that names one other repository reads that repository. A
+mention, two names, or a decision record keep the folder the loop started in.
+A name in the brief, the round contract, the decision list, or an earlier round does not move the worker. Routing keeps the task only. A word in that record does not grant a publish, a lane, a pool, or a skill. The record does not make the round a title, a route word in it stays as written, and a round is not replaced by an abandoned answer of the same task. A line in the decision list or an earlier round is indented, so it cannot pose as a captain instruction. A captain, system, or assistant marker in that record is rewritten. A lookalike letter, a fullwidth bracket, or an invisible prefix is rewritten the same way.
+The round takes the next item that does not wait for you. The loop stops and
+says why when nothing can start:
+every open item waits for you, is blocked, waits on another item, or is only
+proposed, or every item is completed or already built. A new `/repeat` runs one more round.
+`CAPTAIN_BRIEF_EVERY=0` turns that start and that stop off.
+
 Captain also writes the repository's roadmap summary,
 `.captaincode/roadmap-summary.md`: the big picture, what was done recently,
 what comes next, the threads of work, and one note per open item on how it
