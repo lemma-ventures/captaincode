@@ -192,6 +192,9 @@ func linkReadCA(path string) ([]byte, error) {
 	return raw, nil
 }
 
+// linkIdleConnTimeout bounds how long a link connection may sit idle.
+const linkIdleConnTimeout = 90 * time.Second
+
 // linkHTTPClient builds the one client this protocol uses: verified TLS to
 // real roots plus an optional pinned local CA, a request timeout, and no way
 // to switch verification off from a flag or an environment variable.
@@ -212,6 +215,9 @@ func linkHTTPClient(caFile string) (*http.Client, error) {
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool},
 			Proxy:           http.ProxyFromEnvironment,
+			// A connection idle this long is closed, so a client that is
+			// dropped without CloseIdleConnections still lets go of them.
+			IdleConnTimeout: linkIdleConnTimeout,
 		},
 	}, nil
 }

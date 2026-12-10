@@ -927,6 +927,11 @@ func linkStreamSession(ctx context.Context, opts LinkStreamOptions) (LinkStreamR
 		if client, err = linkStreamClient(opts.Hub.CAFile); err != nil {
 			return report, linkRefuse("the hub certificate cannot be verified: %v", err)
 		}
+		// Each session builds its own client. Without this its kept-alive
+		// connections outlive the session: a brain that reconnected every
+		// half minute held 16,000 of them after two days and ran its Mac out
+		// of ports (8 Dec 2026).
+		defer client.CloseIdleConnections()
 	}
 
 	sessionCtx, cancel := context.WithTimeout(ctx, linkSessionLimit)
