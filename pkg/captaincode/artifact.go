@@ -314,13 +314,70 @@ func TestEvidenceTimeout() time.Duration {
 // detectTestCommand inspects the project directory for manifest files and
 // returns the appropriate test command. Returns ok=false when no known
 // project type is detected — the worktree has no test suite to run.
+//
+// A repository's own .captaincode/verify file comes first: see
+// repoVerifyCommand.
 func detectTestCommand(dir string) (string, bool) {
+	if cmd, set := repoVerifyCommand(dir); set {
+		if cmd == "" {
+			return "", false
+		}
+		return cmd + " 2>&1", true
+	}
 	for _, tc := range testCommandByFile {
 		if fileExists(filepath.Join(dir, tc.file)) {
-			return tc.command, true
+			return withPython3(tc.command), true
 		}
 	}
 	return "", false
+}
+
+// repoVerifyFile names a repository's own check. Its first line that is not
+// blank or a # comment is the command, run with `sh -c` in the worktree
+// root; `off` runs no check. An empty file sets nothing. Use `off` for a
+// suite that cannot pass inside a turn: too long for CAPTAIN_VERIFY_TIMEOUT,
+// or one that refuses a checkout under the temporary folders where worker
+// worktrees live (live 2026-12-07, a Python repository: a 110-minute suite, a pinned
+// interpreter, and a sandbox test that rejects /private/var/folders). The
+// file adds no trust: the manifest commands below already run the
+// repository's own code.
+const repoVerifyFile = ".captaincode/verify"
+
+func repoVerifyCommand(dir string) (cmd string, set bool) {
+	b, err := os.ReadFile(filepath.Join(dir, repoVerifyFile))
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.EqualFold(line, "off") {
+			return "", true
+		}
+		return line, true
+	}
+	return "", false
+}
+
+// lookPath is exec.LookPath, replaceable in tests.
+var lookPath = exec.LookPath
+
+// withPython3 runs a `python ...` command with python3 when the host has no
+// `python` (macOS ships only python3; the check failed with exit 127 on every
+// Python repository, live 2026-12-07).
+func withPython3(cmd string) string {
+	if !strings.HasPrefix(cmd, "python ") {
+		return cmd
+	}
+	if _, err := lookPath("python"); err == nil {
+		return cmd
+	}
+	if _, err := lookPath("python3"); err != nil {
+		return cmd
+	}
+	return "python3 " + strings.TrimPrefix(cmd, "python ")
 }
 
 var testCommandByFile = []struct {
