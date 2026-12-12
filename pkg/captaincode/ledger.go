@@ -892,7 +892,7 @@ func ModelResolution(l Leg) string {
 		return "projected"
 	}
 	switch spec.Transport {
-	case TransportCodexCLI, TransportCursorCLI, TransportGrokCLI:
+	case TransportCodexCLI, TransportCursorCLI, TransportGrokCLI, TransportErgoCLI:
 		return "pinned"
 	}
 	return "projected"

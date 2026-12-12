@@ -34,6 +34,8 @@ func HasEffortKnob(l Leg) bool {
 	switch s.Transport {
 	case TransportClaudeCLI, TransportCodexCLI, TransportCursorCLI, TransportGrokCLI:
 		return true
+	case TransportGeminiCLI:
+		return false
 	}
 	return true // opencode: Effort.Variant fits to what the model offers, or nothing
 }

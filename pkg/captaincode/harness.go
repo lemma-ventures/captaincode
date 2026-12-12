@@ -39,6 +39,10 @@ func Harness(l Leg) string {
 		return "cursor-cli"
 	case TransportGrokCLI:
 		return "grok-cli"
+	case TransportGeminiCLI:
+		return "gemini-cli"
+	case TransportErgoCLI:
+		return "kiro-cli"
 	case TransportOpencode:
 		return modelFamily(spec.Model) + "-" + providerShort(spec.Provider)
 	case TransportOpencodeShell:
