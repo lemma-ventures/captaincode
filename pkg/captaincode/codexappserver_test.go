@@ -113,7 +113,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 				fmt.Println(strings.Repeat("x", codexAppServerMaxLine+1))
 				continue
 			}
-			if scenario == "normal" || scenario == "parity" {
+			if scenario == "normal" || scenario == "parity" || scenario == "slow-exit" {
 				notify("item/completed", map[string]any{"threadId": "thread-1", "turnId": "turn-1", "item": map[string]any{"id": "item-1", "type": "agentMessage", "text": "app-server answer"}})
 				complete("completed")
 			}
@@ -130,6 +130,13 @@ func TestCodexAppServerHelper(t *testing.T) {
 			response(req.ID, map[string]any{})
 			complete("interrupted")
 		}
+	}
+	if scenario == "slow-exit" {
+		// A completed turn whose server does not exit when its input closes:
+		// an MCP server that cannot authenticate held Codex 0.174 open on
+		// 12 December 2026, so the run was killed during shutdown.
+		fmt.Fprintln(os.Stderr, "ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired")
+		time.Sleep(30 * time.Second)
 	}
 }
 
@@ -210,6 +217,15 @@ func TestCodexAppServerNormalTurn(t *testing.T) {
 	assert.Equal(t, 6, *res.TokenUsage.Input)
 	assert.Equal(t, 4, *res.TokenUsage.CacheRead)
 	assert.Equal(t, 2, *res.TokenUsage.Output)
+}
+
+// A turn that completed keeps its answer when the server is killed during
+// shutdown: the kill ends a finished process, it is not a failed turn.
+func TestCodexAppServerKillAfterCompletedTurnKeepsAnswer(t *testing.T) {
+	res, err, _, _ := runAppServerFixture(t, "slow-exit")
+	require.NoError(t, err)
+	assert.Equal(t, "app-server answer", res.Text)
+	assert.Equal(t, "thread-1", res.SessionID)
 }
 
 func TestCodexAppServerSteer(t *testing.T) {
