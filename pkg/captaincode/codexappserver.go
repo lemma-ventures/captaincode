@@ -693,7 +693,13 @@ func runCodexAppServerStreamLeg(leg Leg, dir, task string, base, ceil time.Durat
 	prog.snapshotKids()
 	waitErr := waitBounded(cmd, 3*time.Second)
 	<-client.readDone
-	if completed.Status != "" && errors.Is(waitErr, context.Canceled) {
+	// Once the turn has completed, how the server process ends is cleanup, not
+	// the turn's outcome. We close its input and cancel its context at once, so
+	// a server that is slow to exit (an MCP server stuck on authentication, as
+	// Codex 0.174 was on 12 December 2026) is killed and Wait reports "signal:
+	// killed", not context.Canceled. Treating that as a failure discarded the
+	// finished turn's answer ("failed ... (0 chars)").
+	if completed.Status != "" {
 		waitErr = nil
 	}
 	reportLeftovers(prog, onStatus)
