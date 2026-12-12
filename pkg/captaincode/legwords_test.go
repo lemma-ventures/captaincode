@@ -81,7 +81,7 @@ func TestCanonicalLegWords(t *testing.T) {
 }
 
 func TestNamedOnlyLegsStayOffTheRouter(t *testing.T) {
-	for _, l := range []Leg{LegGrokCLI} {
+	for _, l := range []Leg{LegGrokCLI, LegGeminiCLI, LegErgo} {
 		if !KnownLeg(l) {
 			t.Fatalf("%s is not registered", l)
 		}
@@ -101,7 +101,7 @@ func TestNamedOnlyLegsStayOffTheRouter(t *testing.T) {
 
 func TestSlashCommandsListRouteWords(t *testing.T) {
 	all := strings.Join(SlashCommands(), " ")
-	for _, w := range []string{"grok-cli", "luna-cli", "grok-opencode", "claude-cli"} {
+	for _, w := range []string{"grok-cli", "luna-cli", "grok-opencode", "claude-cli", "gemini-cli", "ergo", "ergo-cli"} {
 		if !strings.Contains(" "+all+" ", " "+w+" ") {
 			t.Errorf("SlashCommands lacks %q", w)
 		}

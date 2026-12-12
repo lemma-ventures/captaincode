@@ -72,6 +72,18 @@ func capProbesFor(t Transport) []CapProbe {
 			{Cap: CapPermissions, Args: []string{"--help"}, Expect: "--permission-mode"},
 			{Cap: CapUsage, Args: []string{"--help"}, Expect: "streaming-json"},
 		}
+	case TransportGeminiCLI:
+		return []CapProbe{
+			{Cap: CapTools, Args: []string{"--help"}, Expect: "--prompt"},
+			{Cap: CapPermissions, Args: []string{"--help"}, Expect: "--approval-mode"},
+			{Cap: CapUsage, Args: []string{"--help"}, Expect: "--output-format"},
+		}
+	case TransportErgoCLI:
+		return []CapProbe{
+			{Cap: CapTools, Args: []string{"chat", "--help"}, Expect: "--no-interactive"},
+			{Cap: CapPermissions, Args: []string{"chat", "--help"}, Expect: "--trust-all-tools"},
+			{Cap: CapUsage, Args: []string{"chat", "--help"}, Expect: "--output-format"},
+		}
 	case TransportOpencode:
 		return []CapProbe{
 			{Cap: CapTools, Args: []string{"--help"}, Expect: "serve"},
@@ -87,6 +99,8 @@ var skipCaps = map[Transport][]Capability{
 	TransportCodexCLI:  {CapCancel, CapSessionReuse, CapCost},
 	TransportCursorCLI: {CapCancel, CapSessionReuse, CapUsage, CapCost},
 	TransportGrokCLI:   {CapCancel, CapSessionReuse, CapCost},
+	TransportGeminiCLI: {CapCancel, CapSessionReuse, CapCost},
+	TransportErgoCLI:   {CapCancel, CapSessionReuse, CapCost},
 	TransportOpencode:  {CapCancel, CapUsage, CapCost, CapPermissions},
 }
 

@@ -739,6 +739,10 @@ func ModelIDAt(l Leg, effort Effort) string {
 		return codexLegModel(l, effort)
 	case TransportGrokCLI:
 		return grokCLIModel()
+	case TransportGeminiCLI:
+		return geminiCLIModel()
+	case TransportErgoCLI:
+		return ergoCLIModel()
 	}
 	if mm, ok := modelForEffort(l, false, effort); ok {
 		return mm.Model
@@ -792,6 +796,10 @@ func (d *OpencodeDispatcher) Run(leg Leg, task string) (res Result, err error) {
 		return runCodexCLIStreamLeg(leg, d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Effort, d.Steer)
 	case TransportGrokCLI:
 		return runGrokCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer)
+	case TransportGeminiCLI:
+		return runGeminiCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer)
+	case TransportErgoCLI:
+		return runErgoCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer)
 	case TransportOpencodeShell:
 		base := d.Timeout
 		if base <= 0 {
@@ -2177,6 +2185,12 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		return emptyIsFailure(leg, res, err)
 	case TransportGrokCLI:
 		res, err := runGrokCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer)
+		return emptyIsFailure(leg, res, err)
+	case TransportGeminiCLI:
+		res, err := runGeminiCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer)
+		return emptyIsFailure(leg, res, err)
+	case TransportErgoCLI:
+		res, err := runErgoCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer)
 		return emptyIsFailure(leg, res, err)
 	case TransportOpencodeShell:
 		res, err := runOpenShell(ws.Dir, task, base, ceil, ws.Steer)

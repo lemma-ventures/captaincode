@@ -32,7 +32,7 @@ func HasEffortKnob(l Leg) bool {
 		return false
 	}
 	switch s.Transport {
-	case TransportClaudeCLI, TransportCodexCLI, TransportCursorCLI, TransportGrokCLI:
+	case TransportClaudeCLI, TransportCodexCLI, TransportCursorCLI, TransportGrokCLI, TransportErgoCLI:
 		return true
 	case TransportGeminiCLI:
 		return false

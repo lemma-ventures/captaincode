@@ -31,7 +31,7 @@ func IsAgentCLI(l Leg) bool {
 		return false
 	}
 	switch spec.Transport {
-	case TransportClaudeCLI, TransportCodexCLI, TransportCursorCLI, TransportGrokCLI:
+	case TransportClaudeCLI, TransportCodexCLI, TransportCursorCLI, TransportGrokCLI, TransportGeminiCLI, TransportErgoCLI:
 		return true
 	}
 	return IsFrontier(l)
