@@ -416,8 +416,8 @@ no new signature and never outlives the grant. After three such failures, or
 once the grant has expired, the prompt moves to `queue/failed/`, not to
 `done/`. `captain queue` lists pending (with their failed tries), failed and
 recent entries, `captain queue show ID` prints one, and `captain queue drop
-ID` removes a pending one before it runs. The
-Gouvernail link will write to the same queue. A folder's decision records go
+ID` removes a pending one before it runs. A
+hub's link will write to the same queue. A folder's decision records go
 first: its other pending prompts wait while one is pending, and a record may
 run while the folder's `/repeat` loop waits for it between rounds.
 

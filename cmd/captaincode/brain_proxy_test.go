@@ -135,11 +135,11 @@ func TestProxyLeavesEncryptedReasoningIntact(t *testing.T) {
 
 // Codex runs shell commands as a custom tool call whose command is in
 // "input". That field was not restored, so the commands kept the stand-in
-// home: `cat /Users/rpellerin/.codex/skills/…/SKILL.md` found no skill and
-// `cd /Users/rpellerin/Gits/…` failed (2026-10-24).
+// home: `cat /home/captain/.codex/skills/…/SKILL.md` found no skill and
+// `cd /home/captain/Gits/…` failed (2026-10-24).
 func TestProxyRestoresIdentityInCodexToolInput(t *testing.T) {
 	t.Setenv("CAPTAIN_REDACT", "on")
-	captaincode.SetIdentityRulesForTest(map[string]string{"/home/jdoe": "/home/captain", "jdoe": "rpellerin"})
+	captaincode.SetIdentityRulesForTest(map[string]string{"/home/jdoe": "/home/captain", "jdoe": "captain-user"})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, l := range []string{
