@@ -210,3 +210,15 @@ func TestStatusPartsLeavesPlainStatusesAlone(t *testing.T) {
 	assert.Equal(t, "", captaincode.StatusInput("", "ignored"))
 	assert.Equal(t, "⚙ bash", captaincode.StatusInput("⚙ bash", ""), "no input, no change")
 }
+
+func TestWorkerLogMasksHeaderBeforeCut(t *testing.T) {
+	runsHome(t)
+	prompt := "[user]\nAPI_KEY=" + strings.Repeat("fixture", 150)
+	l := openWorkerLog(defaultWorkspace(), captaincode.LegGrok, prompt)
+	require.NotNil(t, l)
+	l.close(captaincode.Result{}, nil)
+	body, err := os.ReadFile(l.path)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "task: API_KEY=[secret]\n")
+	assert.NotContains(t, string(body), "fixture")
+}
