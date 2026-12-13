@@ -6,7 +6,7 @@ package main
 // brain restart, and is handed to the folder's TUI as before. When no TUI for
 // that folder takes it within sqHeadlessAfter, the brain runs it itself as
 // a typed turn in that folder: no Galaxy, no open TUI needed; its output is a
-// run log like any other. The Gouvernail link will write to the same queue.
+// run log like any other. A hub's link will write to the same queue.
 //
 //	captain queue                list pending, failed and recent entries
 //	captain queue show ID        one entry
