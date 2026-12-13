@@ -64,6 +64,7 @@ func TestRepeatPassesDecisionAnsweredDuringRoundToNextRound(t *testing.T) {
 	repo := captaincode.RepoRoot(os.Getenv("CAPTAIN_CWD"))
 	require.NotEmpty(t, repo)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(string) string { return "made progress" }
 	var prompts []string
 	var promptMu sync.Mutex
@@ -104,6 +105,75 @@ func TestRepeatPassesDecisionAnsweredDuringRoundToNextRound(t *testing.T) {
 	assert.Contains(t, got[1], "Use the new behavior")
 }
 
+// endDetached stops the loops and /parallel runs b started once the test
+// ends, and waits until each one's goroutine has returned. Tests share one
+// process and each sets its own HOME, so a round still running after its
+// test wrote its worker log and prompt file into the next test's runs
+// folder: TestEscalationPromptSaved and TestReroutedWorkerPromptSaved found
+// claude and cursor prompts they never ran (CI runs 49023057048 and
+// 49049622208). Call it after the test's t.Setenv, so it runs before HOME is
+// put back.
+func endDetached(t *testing.T, b *brain) {
+	t.Helper()
+	t.Cleanup(func() {
+		b.repeatAbort("", "everywhere")
+		b.parallelStop("", "everywhere")
+		gone := make(chan struct{})
+		go func() {
+			b.detached.Wait()
+			close(gone)
+		}()
+		select {
+		case <-gone:
+		case <-time.After(30 * time.Second):
+			t.Error("detached work was still running 30s after its test ended")
+		}
+	})
+}
+
+// An abort marks the thread finished at once, but the round in flight goes on
+// until its worker returns. b.detached is what says the loop has ended.
+func TestAbortedLoopIsRunningUntilItsRoundReturns(t *testing.T) {
+	b := teamBrain()
+	b.roundSummaryFn = func(text string) string { return text }
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return leg, captaincode.Result{Text: "ok", DurationMs: 5}, nil
+	}
+	launched := make(chan struct{})
+	go func() {
+		defer close(launched)
+		b.chatCompletions(httptest.NewRecorder(), repeatReq("/repeat watch the queue"))
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the first round did not start")
+	}
+	b.repeatAbort("", "everywhere")
+	gone := make(chan struct{})
+	go func() {
+		b.detached.Wait()
+		close(gone)
+	}()
+	select {
+	case <-gone:
+		t.Error("the loop counted as gone while its round was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop did not end after its round returned")
+	}
+	<-launched
+}
+
 func repeatReq(text string) *http.Request {
 	body, _ := json.Marshal(map[string]any{"model": "free", "stream": false,
 		"messages": []map[string]string{{"role": "user", "content": text}}})
@@ -114,6 +184,7 @@ func repeatReq(text string) *http.Request {
 // attach to the previous iteration's cached answer).
 func TestRepeatRunsRequestedIterations(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	var runs atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
@@ -136,6 +207,7 @@ func TestRepeatRunsRequestedIterations(t *testing.T) {
 // is running, and must actually end it.
 func TestRepeatStopEndsTheThread(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	var runs atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
@@ -173,6 +245,7 @@ func TestRepeatStatusWithNoThreads(t *testing.T) {
 // A consistently failing task must not burn the whole hard cap.
 func TestRepeatStopsAfterConsecutiveFailures(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	var runs atomic.Int32
 	var mu sync.Mutex
@@ -211,6 +284,7 @@ func TestModelForTask(t *testing.T) {
 
 func TestRepeatDispatchesTeamWhenTaskSaysTeam(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	var planned atomic.Int32
 	var gotPrefer string
@@ -239,6 +313,7 @@ func TestRepeatDispatchesTeamWhenTaskSaysTeam(t *testing.T) {
 // progress channel, and readable in full with /repeat show (2026-08-31).
 func TestRepeatRoundsAreVisibleInTheTUI(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	var n atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
@@ -280,6 +355,7 @@ func TestRepeatFinishLetsTheRunningRoundFinish(t *testing.T) {
 func testRepeatGracefulEnd(t *testing.T, ctl string) {
 	t.Helper()
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	release := make(chan struct{})
 	var finished atomic.Int32
@@ -317,6 +393,7 @@ func testRepeatGracefulEnd(t *testing.T, ctl string) {
 // each round as it lands.
 func TestRepeatWatchStreamsRoundsLive(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	gate := make(chan struct{})
 	var n atomic.Int32
@@ -376,6 +453,7 @@ func TestRepeatControlWordsDoNotSwallowTasks(t *testing.T) {
 // 3k characters to scroll (2026-08-31).
 func TestRoundsCarryASummary(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return "Edited rules.py and added 3 tests." }
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		return leg, captaincode.Result{Text: strings.Repeat("verbose worker prose. ", 200), DurationMs: 5}, nil
@@ -417,6 +495,7 @@ func TestRoundSummaryFallsBackToFirstLine(t *testing.T) {
 // (2026-09-01).
 func TestRepeatLaunchStreamsRoundsWithoutASecondCommand(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return "did: " + firstLine(text, "") }
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		return leg, captaincode.Result{Text: "changed the config", DurationMs: 5}, nil
@@ -441,6 +520,7 @@ func TestRepeatLaunchStreamsRoundsWithoutASecondCommand(t *testing.T) {
 func TestRepeatWatchShowsTheRunningRoundsActivity(t *testing.T) {
 	t.Setenv("CAPTAIN_WORKER_LOGS", "0")
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		if onStatus != nil {
@@ -478,6 +558,7 @@ func TestRepeatDeferredRoundIsNamedAndTheNextRoundIsTold(t *testing.T) {
 	assert.False(t, roundDeferred("Implemented the NTT product; 40 tests pass. Files: decider.rs, merkle.rs"))
 
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var prompts []string
 	var mu sync.Mutex
@@ -546,6 +627,7 @@ func TestRepeatControlOutOfBandReachesTheWatcher(t *testing.T) {
 func TestRepeatOnAutoIsNotRoutedAsATask(t *testing.T) {
 	t.Setenv("CAPTAIN_TRIAGE", "0")
 	b := teamBrain()
+	endDetached(t, b)
 	b.allowed = map[captaincode.Leg]bool{captaincode.LegClaude: true} // the frontier round is claude's, not the lane's top score
 	b.roundSummaryFn = func(text string) string { return text }
 	directorCalls := 0
@@ -576,6 +658,7 @@ func TestRepeatOnAutoIsNotRoutedAsATask(t *testing.T) {
 // typed after it waited behind five /frontier rounds (2026-10-01).
 func TestQueuedRepeatDoesNotHoldTheQueue(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	gate := make(chan struct{})
 	var after atomic.Bool
@@ -613,6 +696,7 @@ func TestQueuedRepeatDoesNotHoldTheQueue(t *testing.T) {
 // whose reply failed started three threads on 27 September (2026-10-01).
 func TestRetriedRepeatJoinsTheRunningThread(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	gate := make(chan struct{})
 	defer close(gate)

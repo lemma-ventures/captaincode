@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -49,6 +50,28 @@ func TestHistoryRoundTrip(t *testing.T) {
 
 	_, ok = findRun("nope")
 	assert.False(t, ok)
+}
+
+// A run ID is the minute and two hex digits, so two turns recorded in one
+// minute drew the same ID about once in 251, and the older turn's ID then
+// found the newer one (TestHistoryRoundTrip, CI run 49064039834). A hundred
+// turns in one minute keep a hundred IDs, each finding its own turn.
+func TestHistoryTurnsInOneMinuteKeepTheirOwnIDs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	at := time.Now()
+	ids := map[string]string{}
+	for i := 0; i < 100; i++ {
+		out := fmt.Sprintf("answer %d", i)
+		id := recordRunHistory(runRecord{Kind: "solo", At: at, Task: "task", Output: out})
+		require.NotEmpty(t, id)
+		require.NotContains(t, ids, id, "turn %d drew the ID of %q", i, ids[id])
+		ids[id] = out
+	}
+	for id, out := range ids {
+		got, ok := findRun(id)
+		require.True(t, ok)
+		assert.Equal(t, out, got.Output, "the ID %s finds its own turn", id)
+	}
 }
 
 func TestHistorySearchAndLimit(t *testing.T) {

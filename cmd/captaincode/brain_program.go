@@ -183,7 +183,11 @@ func (b *brain) startProgram(req oaiChatReq, raw string, p captaincode.Program, 
 	b.rmu.Unlock()
 	pr := &progRun{b: b, th: th, base: req, budget: budget, plan: programPlan(p)}
 	fmt.Printf("captain brain: program %s started (%d turns max) - %s\n", th.id, target, promptPeek(p.String()))
-	go pr.run(ctx, p)
+	b.detached.Add(1)
+	go func() {
+		defer b.detached.Done()
+		pr.run(ctx, p)
+	}()
 	return th
 }
 

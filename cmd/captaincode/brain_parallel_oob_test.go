@@ -32,6 +32,7 @@ func parallelPost(b *brain, dir, text string) map[string]any {
 func TestParallelTypedDuringATurnStartsBesideIt(t *testing.T) {
 	t.Setenv("CAPTAIN_TRIAGE", "0")
 	b := teamBrain()
+	endDetached(t, b)
 	dir := t.TempDir()
 
 	idle := parallelPost(b, dir, "research the pricing page")

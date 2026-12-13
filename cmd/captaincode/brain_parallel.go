@@ -120,7 +120,9 @@ func (b *brain) parallelStart(req oaiChatReq, task string) string {
 	}
 
 	fmt.Printf("captain brain: parallel %s started - %s\n", pr.id, promptPeek(task))
+	b.detached.Add(1)
 	go func() {
+		defer b.detached.Done()
 		cap := &captureWriter{}
 		func() {
 			defer func() {

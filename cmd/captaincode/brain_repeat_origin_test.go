@@ -19,6 +19,7 @@ import (
 func TestRepeatControlsReachALoopFromTheTUIThatStartedIt(t *testing.T) {
 	origin, ran := t.TempDir(), t.TempDir()
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text } // no network in tests
 	release := make(chan struct{})
 	b.chatFn = func(w *captureWriter) { <-release } // one round, held in flight

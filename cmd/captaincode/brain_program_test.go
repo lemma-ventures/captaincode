@@ -62,6 +62,7 @@ func twoWorkerPlan(_ string, _ captaincode.Class, _ string, _ []captaincode.Leg,
 func TestProgramChainsATeamIntoALeg(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return promptPeek(text) }
 	var planned atomic.Int32
 	b.planFn = func(task string, c captaincode.Class, prefer string, open []captaincode.Leg, st map[captaincode.Leg]captaincode.LegStats, tm map[string]captaincode.TeamStat, fan bool) (captaincode.Plan, error) {
@@ -106,6 +107,7 @@ func TestProgramChainsATeamIntoALeg(t *testing.T) {
 func TestProgramHandoffReachesTheFirstStageOfAWorkflowStep(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return promptPeek(text) }
 	b.planFn = twoWorkerPlan
 	var calls atomic.Int32
@@ -139,6 +141,7 @@ func TestProgramLoopEndsWhenUntilPasses(t *testing.T) {
 	fastProgram(t)
 	marker := filepath.Join(t.TempDir(), "green")
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var runs atomic.Int32
 	var mu sync.Mutex
@@ -166,6 +169,7 @@ func TestProgramLoopEndsWhenUntilPasses(t *testing.T) {
 func TestProgramUntilAlreadyPassingRunsNothing(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	var runs atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		runs.Add(1)
@@ -182,6 +186,7 @@ func TestProgramUntilAlreadyPassingRunsNothing(t *testing.T) {
 func TestProgramFallbackRunsWhenTheLoopFails(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var mu sync.Mutex
 	codex, claudePrompt := 0, ""
@@ -211,6 +216,7 @@ func TestProgramFallbackRunsWhenTheLoopFails(t *testing.T) {
 func TestProgramFallbackRunsWhenAWorkflowGateFails(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	b.assessMultiFn = func(string, map[string]captaincode.WorkerOutput, string) (captaincode.MultiAssessment, error) {
 		return captaincode.MultiAssessment{Synthesis: "REVIEWED"}, nil
@@ -239,6 +245,7 @@ func TestProgramGatesATeamTurn(t *testing.T) {
 	fastProgram(t)
 	marker := filepath.Join(t.TempDir(), "done")
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return promptPeek(text) }
 	var mu sync.Mutex
 	var tasks []string
@@ -274,6 +281,7 @@ func TestProgramStopsAtTheTurnBudget(t *testing.T) {
 	fastProgram(t)
 	t.Setenv("CAPTAIN_REPEAT_MAX", "3")
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var runs atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
@@ -291,6 +299,7 @@ func TestProgramStopsAtTheTurnBudget(t *testing.T) {
 func TestProgramFinishStopsAfterTheCurrentTurn(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	b.planFn = twoWorkerPlan
 	b.assessMultiFn = func(string, map[string]captaincode.WorkerOutput, string) (captaincode.MultiAssessment, error) {
@@ -363,6 +372,7 @@ func TestProgramTurnsNeverStartPrograms(t *testing.T) {
 func TestQueuedProgramStarts(t *testing.T) {
 	fastProgram(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	b.planFn = twoWorkerPlan
 	b.assessMultiFn = func(string, map[string]captaincode.WorkerOutput, string) (captaincode.MultiAssessment, error) {
@@ -408,6 +418,7 @@ func TestInboxRefusesLoopsAndPrograms(t *testing.T) {
 // stored answer, so two rounds ran two workers, not four.
 func TestRepeatOverAWorkflowRunsEveryRound(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var runs atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
@@ -427,6 +438,7 @@ func TestRepeatOverAWorkflowRunsEveryRound(t *testing.T) {
 // failed in every round and bought a repair.
 func TestRepeatGateKeepsItsCommand(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var runs atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {

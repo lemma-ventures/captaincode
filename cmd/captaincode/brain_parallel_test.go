@@ -16,6 +16,7 @@ import (
 // stays free while the run proceeds.
 func TestParallelStartReturnsImmediately(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	release := make(chan struct{})
 	var started atomic.Int32
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
@@ -55,6 +56,7 @@ func TestParallelStartReturnsImmediately(t *testing.T) {
 // unrelated answer.
 func TestParallelNoticeFiresOnce(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		return leg, captaincode.Result{Text: "done", DurationMs: 5}, nil
 	}
@@ -71,7 +73,12 @@ func TestParallelNoticeFiresOnce(t *testing.T) {
 
 // Concurrency is bounded - each detached run is real spend.
 func TestParallelIsBounded(t *testing.T) {
+	// Its own HOME: the runs it starts end before the next test now, and an
+	// answer they leave in a shared HOME served the next run of this test
+	// at once, so the cap never filled.
+	t.Setenv("HOME", t.TempDir())
 	b := teamBrain()
+	endDetached(t, b)
 	release := make(chan struct{})
 	defer close(release)
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {

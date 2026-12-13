@@ -341,7 +341,21 @@ func TestWorkflowStatusEndpointReportsTheLiveStep(t *testing.T) {
 		return captaincode.MultiAssessment{Synthesis: "AGG"}, nil
 	}
 
-	go b.chatCompletions(httptest.NewRecorder(), wfReq(false, "/grok analyse it > /claude review it"))
+	// The workflow's second stage runs after release: the test waits for it,
+	// or its claude run lands in the next test's runs folder.
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		b.chatCompletions(httptest.NewRecorder(), wfReq(false, "/grok analyse it > /claude review it"))
+	}()
+	defer func() {
+		select {
+		case <-finished:
+		case <-time.After(30 * time.Second):
+			t.Error("the workflow did not end after its first stage was released")
+		}
+	}()
+	defer close(release)
 	<-started
 
 	rec := httptest.NewRecorder()
@@ -359,7 +373,6 @@ func TestWorkflowStatusEndpointReportsTheLiveStep(t *testing.T) {
 	assert.Equal(t, 2, st.Stages)
 	assert.Contains(t, st.Checklist, "[1/2]")
 	assert.Contains(t, st.Checklist, "▸", "the live step is marked running")
-	close(release)
 }
 
 func TestWorkflowWritesAFullTranscript(t *testing.T) {
