@@ -9,11 +9,14 @@ package main
 // agent's narrative, and the history record points at it.
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
@@ -41,10 +44,10 @@ func workerLogsDir() string {
 
 // writePromptFile keeps the exact prompt a worker received beside its log:
 // masked with MaskSecrets, mode 0600, cut at 256 KiB with a "[cut N bytes]"
-// marker. It reports whether the file was written. The file is created
-// exclusively: os.WriteFile replaced an existing file at the path and
-// followed a symlink there, so a run could overwrite another run's prompt or
-// write through a link planted in the runs folder.
+// marker. It reports whether the file was written. openWorkerLog gives each
+// run a log name of its own, and so a prompt path of its own. The file is
+// still created exclusively: os.WriteFile replaced a stale file left at that
+// path and followed a symlink planted there.
 func writePromptFile(path, task string) bool {
 	if strings.TrimSpace(task) == "" {
 		return false
@@ -77,9 +80,22 @@ func openWorkerLog(ws captaincode.Workspace, leg captaincode.Leg, task string) *
 		return nil
 	}
 	now := time.Now()
-	name := fmt.Sprintf("%s-%s.log", newRunID(now), strings.ReplaceAll(string(leg), "/", "_"))
-	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// A run ID is the minute and two hex digits, so two runs of one leg in
+	// the same minute can draw the same name. With append, the second run
+	// wrote into the first one's log and replaced its prompt file (CI, 8 and
+	// 10 December 2026). The log is created new, and a taken name draws again.
+	var (
+		path string
+		f    *os.File
+		err  error
+	)
+	for try := 0; try < 16; try++ {
+		path = filepath.Join(dir, fmt.Sprintf("%s-%s.log", newRunID(now), strings.ReplaceAll(string(leg), "/", "_")))
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
 	if err != nil {
 		return nil
 	}

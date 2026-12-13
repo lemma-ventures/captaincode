@@ -260,6 +260,36 @@ func BuildRoadmapBrief(board RoadmapBoard, n int, now time.Time) RoadmapBrief {
 	return brief
 }
 
+// roadmapNothingLeft is why a /repeat loop stops. buildable counts
+// on-going items and backlog items that can start. A board with no
+// item does not stop a loop: a missing plan is not a reason. The loop
+// stops when nothing can start. That is a board whose open items wait
+// for the user, are blocked, wait on another item, or are only
+// proposed, and a board whose items are completed or already built.
+func roadmapNothingLeft(board RoadmapBoard, buildable int) (string, bool) {
+	if buildable != 0 || len(board.Items) == 0 {
+		return "", false
+	}
+	open, built := 0, 0
+	for _, it := range board.Items {
+		if it.Column == RoadmapCompleted {
+			continue
+		}
+		open++
+		if it.Column == RoadmapDone {
+			built++
+		}
+	}
+	switch {
+	case open == 0:
+		return "Every item is completed. A new run has nothing on the roadmap to build.", true
+	case open == built:
+		return "Every open item is already built. A new run has nothing on the roadmap to build.", true
+	default:
+		return "Every open item waits for you, is blocked or is only proposed. A new run has nothing on the roadmap to build.", true
+	}
+}
+
 func roadmapFlags(board RoadmapBoard, brief RoadmapBrief, runs []RoadmapRun, buildable int, now time.Time) []RoadmapFlag {
 	var flags []RoadmapFlag
 	n := len(runs)
@@ -277,8 +307,8 @@ func roadmapFlags(board RoadmapBoard, brief RoadmapBrief, runs []RoadmapRun, bui
 			flags = append(flags, RoadmapFlag{Code: "failures", Text: fmt.Sprintf("%d of the last %d runs failed.", brief.Tally.Failed, n)})
 		}
 	}
-	if buildable == 0 && len(brief.NeedsYou)+len(brief.Proposed) > 0 {
-		flags = append(flags, RoadmapFlag{Code: "waits_for_you", Text: "Every open item waits for you, is blocked or is only proposed. A new run has nothing on the roadmap to build."})
+	if text, ok := roadmapNothingLeft(board, buildable); ok {
+		flags = append(flags, RoadmapFlag{Code: "waits_for_you", Text: text})
 	}
 	worked := map[string]bool{}
 	for _, w := range brief.Worked {
