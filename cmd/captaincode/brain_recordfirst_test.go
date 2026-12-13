@@ -340,6 +340,7 @@ func TestRepeatInAWorktreeWaitsForTheRepositorysRecord(t *testing.T) {
 // queue no longer holds it behind the unfinished loop.
 func TestSignedRecordRunsBeforeTheLoopsNextRound(t *testing.T) {
 	b, _, dir := queueSigned(t)
+	endDetached(t, b)
 	g := grantOf(b, dir)
 	sqFinish(sqList("pending")[0].ID, "dropped", "not this test's prompt")
 	b.inbox.take(dir, "")

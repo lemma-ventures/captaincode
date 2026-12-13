@@ -39,6 +39,7 @@ func TestRepeatEditParsing(t *testing.T) {
 // a ten-round loop of 2-4 h rounds was to stop it).
 func TestRepeatEditAppliesFromTheNextRound(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var mu sync.Mutex
 	var prompts []string
@@ -85,6 +86,7 @@ func TestRepeatEditAppliesFromTheNextRound(t *testing.T) {
 
 func TestRepeatEditKeepsTheLaneAndNeedsOneThread(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		time.Sleep(50 * time.Millisecond)

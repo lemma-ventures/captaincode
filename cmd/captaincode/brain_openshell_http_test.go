@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -551,13 +552,23 @@ func TestOpenShellHTTPAttachedStreamingRetryKeepsTheStreamAlive(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("worker did not start")
 			}
-			rec := httptest.NewRecorder()
+			rec := newHeartbeatRecorder()
 			retried := make(chan struct{})
 			go func() {
 				defer close(retried)
 				b.chatCompletions(rec, openShellHTTPRequest(t, dir, "openshell", "fix parser", true))
 			}()
-			time.Sleep(150 * time.Millisecond)
+			// The worker is released once the retry has attached and sent a
+			// heartbeat. A fixed 150ms sleep failed on a loaded CI runner
+			// (CI run 49023068299): the retry reached the
+			// running request after the worker finished, so it either sent no
+			// keepalive or ran a second sandbox of its own.
+			select {
+			case <-rec.heartbeat:
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("the retry sent no keepalive while it waited")
+			}
 			close(release)
 			for _, ch := range []chan struct{}{done, retried} {
 				select {
@@ -579,4 +590,31 @@ func TestOpenShellHTTPAttachedStreamingRetryKeepsTheStreamAlive(t *testing.T) {
 			}
 		})
 	}
+}
+
+// heartbeatRecorder is an httptest recorder that closes heartbeat once the
+// stream has said it attached to the running request and then sent a
+// keepalive, so a test can wait for that instead of sleeping.
+type heartbeatRecorder struct {
+	*httptest.ResponseRecorder
+	mu        sync.Mutex
+	attached  bool
+	once      sync.Once
+	heartbeat chan struct{}
+}
+
+func newHeartbeatRecorder() *heartbeatRecorder {
+	return &heartbeatRecorder{ResponseRecorder: httptest.NewRecorder(), heartbeat: make(chan struct{})}
+}
+
+func (r *heartbeatRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bytes.Contains(p, []byte("already running")) {
+		r.attached = true
+	}
+	if r.attached && bytes.Contains(p, []byte(": keepalive")) {
+		r.once.Do(func() { close(r.heartbeat) })
+	}
+	return r.ResponseRecorder.Write(p)
 }

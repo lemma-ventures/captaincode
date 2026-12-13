@@ -527,6 +527,14 @@ type brain struct {
 	pmu           sync.Mutex
 	parallels     map[string]*parallelRun // detached /parallel runs
 	parallelConvs map[string]parallelConv // each folder's latest turn, for an out-of-band /parallel
+	// detached counts the goroutines of work that outlives the turn that
+	// started it, /repeat and program threads and /parallel runs, until each
+	// has returned. An abort marks a thread finished while the round in
+	// flight is still unwinding, so no status can say the work is gone. Tests
+	// wait on it (endDetached): a round that outlived its test wrote its
+	// worker log and prompt file under the next test's HOME (CI, 12 and 13
+	// December 2026).
+	detached sync.WaitGroup
 	// classifyLLMFn stubs triage tier 1 (free-leg classify) in tests.
 	classifyLLMFn func(task string) (captaincode.Class, captaincode.Domain, error)
 	// jev is triage tier 1 on the decision leg (TypeSafe System One) when

@@ -108,6 +108,7 @@ func TestProxyPinRewritesOnlyThePinnedModel(t *testing.T) {
 func TestModifiersBeforeAControlWordStillCompose(t *testing.T) {
 	t.Setenv("CAPTAIN_TRIAGE", "0")
 	b := teamBrain()
+	endDetached(t, b)
 	var teamMenu []captaincode.Leg
 	b.planFn = func(task string, class captaincode.Class, prefer string, open []captaincode.Leg, stats map[captaincode.Leg]captaincode.LegStats, teams map[string]captaincode.TeamStat, allowFanOut bool) (captaincode.Plan, error) {
 		teamMenu = open

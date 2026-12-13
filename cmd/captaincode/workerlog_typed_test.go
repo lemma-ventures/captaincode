@@ -107,6 +107,7 @@ func TestASoloTurnLogsTheLegCommandItWasTypedWith(t *testing.T) {
 func TestARepeatRoundLogsTheRepeatLine(t *testing.T) {
 	home := runsHome(t)
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	b.runWorkerFn = func(leg captaincode.Leg, brief string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 		return leg, captaincode.Result{Text: "a round answer with enough words to be a deliverable", DurationMs: 100}, nil

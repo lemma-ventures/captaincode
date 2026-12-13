@@ -68,6 +68,7 @@ func TestNamedLegWithoutLoginDoesNotReroute(t *testing.T) {
 // later round would fail the same way until the user logs in.
 func TestRepeatStopsWhenANamedLegIsNotLoggedIn(t *testing.T) {
 	b := teamBrain()
+	endDetached(t, b)
 	b.roundSummaryFn = func(text string) string { return text }
 	var mu sync.Mutex
 	runs := 0

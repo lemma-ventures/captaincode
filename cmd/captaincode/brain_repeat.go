@@ -1170,7 +1170,11 @@ func (b *brain) startRepeat(req oaiChatReq, task string, count int, budget *runB
 	iter := oaiChatReq{Model: th.model, Stream: true, Messages: append([]oaiMessage(nil), req.Messages...), ws: req.ws}
 	iter.Messages = withRoundTask(iter.Messages, task+roundContract)
 	fmt.Printf("captain brain: repeat %s started (target=%d) - %s\n", th.id, count, promptPeek(task))
-	go b.runRepeat(ctx, th, iter)
+	b.detached.Add(1)
+	go func() {
+		defer b.detached.Done()
+		b.runRepeat(ctx, th, iter)
+	}()
 	return th
 }
 
