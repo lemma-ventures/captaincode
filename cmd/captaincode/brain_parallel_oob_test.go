@@ -92,5 +92,19 @@ func TestParallelTypedDuringATurnStartsBesideIt(t *testing.T) {
 
 	close(release)
 	<-turnDone
-	assert.Equal(t, false, parallelPost(b, dir, "status")["acted"], "the turn ended: status runs as a turn again")
+	// The parallel run is detached and holds its own steer until its turn
+	// returns, which can be after the user's turn ends. Until then a turn
+	// still runs in the folder, and status acted in about 1 of 4 runs under
+	// load.
+	finished := make(chan struct{})
+	go func() {
+		b.detached.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the parallel run was still running 10s after the turn ended")
+	}
+	assert.Equal(t, false, parallelPost(b, dir, "status")["acted"], "both turns ended: status runs as a turn again")
 }
