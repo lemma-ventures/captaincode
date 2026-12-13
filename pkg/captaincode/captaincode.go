@@ -87,10 +87,10 @@ const (
 	// (~/.grok/auth.json); it runs only when named. codex-openrouter, GPT-6.1
 	// Sol through paid OpenRouter, was removed on 2026-11-10: the Codex CLI
 	// login on each Mac carries the OpenAI legs.
-	LegGrokCLI Leg = "grok-cli" // grok -p headless (Grok Build CLI)
-	LegCarbon  Leg = "carbon"
+	LegGrokCLI   Leg = "grok-cli" // grok -p headless (Grok Build CLI)
+	LegCarbon    Leg = "carbon"
 	LegGeminiCLI Leg = "gemini-cli" // gemini -p headless (Gemini CLI)
-	LegErgo   Leg = "ergo" // kiro-cli chat headless (Amazon Ergo via Kiro)
+	LegErgo      Leg = "ergo"       // kiro-cli chat headless (Amazon Ergo via Kiro)
 )
 
 // AllLegs is every ACTIVE leg in ascending prior order - derived from the

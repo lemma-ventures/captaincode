@@ -141,6 +141,22 @@ var transportCaps = map[Transport]map[Capability]CapabilityFact{
 		CapCost:         {Support: SupportUnknown, Note: "total_cost_usd only when the server stamps a complete cost (API-key traffic); OAuth runs often omit it"},
 		CapPermissions:  {Support: SupportYes, Note: "--permission-mode per run; --always-approve for a typed turn, dontAsk for a sent one"},
 	},
+	TransportGeminiCLI: {
+		CapTools:        {Support: SupportYes},
+		CapSessionReuse: {Support: SupportNo, Note: "each turn is a fresh `gemini -p`; captain does not pass --resume"},
+		CapCancel:       {Support: SupportYes, Note: "the process is killed - a stop, but not a cooperative one: partial work is whatever reached the disk"},
+		CapUsage:        {Support: SupportYes, Note: "the stream-json result carries per-model token totals"},
+		CapCost:         {Support: SupportNo, Note: "the headless result captain reads has token counts, not a dollar cost"},
+		CapPermissions:  {Support: SupportYes, Note: "--approval-mode yolo for a typed turn, plan for a sent turn"},
+	},
+	TransportErgoCLI: {
+		CapTools:        {Support: SupportYes},
+		CapSessionReuse: {Support: SupportNo, Note: "each turn is a fresh `kiro-cli chat`; captain does not resume a session"},
+		CapCancel:       {Support: SupportYes, Note: "the process is killed - a stop, but not a cooperative one: partial work is whatever reached the disk"},
+		CapUsage:        {Support: SupportYes, Note: "a stream-json result can carry input_tokens and output_tokens"},
+		CapCost:         {Support: SupportNo, Note: "Kiro bills a credit multiplier, not a per-turn dollar figure captain can read"},
+		CapPermissions:  {Support: SupportYes, Note: "--trust-all-tools for a typed turn; a sent turn omits it and Kiro denies tools that need approval"},
+	},
 	TransportSystemOne: {
 		CapTools:        {Support: SupportNo, Note: "answers typed questions (choice/score/noul); it never reads or writes the repo - a decision leg, not a worker"},
 		CapSessionReuse: {Support: SupportNo, Note: "one HTTP request per decision, no session"},
