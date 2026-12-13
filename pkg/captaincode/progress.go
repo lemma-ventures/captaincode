@@ -23,8 +23,12 @@ const statusMaxDetail = 80
 func workerStatus(tool, detail string) string {
 	tool = strings.Join(strings.Fields(tool), " ")
 	detail = strings.Join(strings.Fields(detail), " ")
+	// Mask before the cut: a cut through a key leaves a prefix that no
+	// longer looks like a key, and the TUI showed it.
+	tool, _ = MaskSecrets(tool, "[secret]")
+	detail, _ = MaskSecrets(detail, "[secret]")
 	if len(detail) > statusMaxDetail {
-		detail = strings.TrimSpace(detail[:statusMaxDetail]) + "…"
+		detail = strings.TrimSpace(CutHead(detail, statusMaxDetail)) + "…"
 	}
 	switch {
 	case tool == "" && detail == "":
@@ -57,10 +61,7 @@ func StatusInput(status, input string) string {
 	status = strings.ReplaceAll(status, statusInputSep, " ") // the short line never hides a separator
 	masked, _ := MaskSecrets(input, "[secret]")
 	if len(masked) > statusInputMax {
-		cut := statusInputMax
-		for cut > 0 && (masked[cut]&0xC0) == 0x80 {
-			cut--
-		}
+		cut := len(CutHead(masked, statusInputMax))
 		masked = masked[:cut] + fmt.Sprintf("\n[cut %d bytes]", len(masked)-cut)
 	}
 	return status + statusInputSep + masked
