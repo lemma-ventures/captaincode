@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -221,4 +222,23 @@ func TestWorkerLogMasksHeaderBeforeCut(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "task: API_KEY=[secret]\n")
 	assert.NotContains(t, string(body), "fixture")
+}
+
+func TestPromptFileRefusesExistingPaths(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(fmt.Sprint(symlink), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "prompt.md")
+			target := path + ".target"
+			require.NoError(t, os.WriteFile(target, []byte("keep"), 0o644))
+			if symlink {
+				require.NoError(t, os.Symlink(target, path))
+			} else {
+				require.NoError(t, os.WriteFile(path, []byte("keep"), 0o644))
+			}
+			assert.False(t, writePromptFile(path, "replacement"))
+			body, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "keep", string(body))
+		})
+	}
 }

@@ -41,20 +41,29 @@ func workerLogsDir() string {
 
 // writePromptFile keeps the exact prompt a worker received beside its log:
 // masked with MaskSecrets, mode 0600, cut at 256 KiB with a "[cut N bytes]"
-// marker. It reports whether the file was written.
+// marker. It reports whether the file was written. The file is created
+// exclusively: os.WriteFile replaced an existing file at the path and
+// followed a symlink there, so a run could overwrite another run's prompt or
+// write through a link planted in the runs folder.
 func writePromptFile(path, task string) bool {
 	if strings.TrimSpace(task) == "" {
 		return false
 	}
 	text, _ := captaincode.MaskSecrets(task, "[secret]")
 	if len(text) > promptFileMax {
-		cut := promptFileMax
-		for cut > 0 && (text[cut]&0xC0) == 0x80 {
-			cut--
-		}
+		cut := len(captaincode.CutHead(text, promptFileMax))
 		text = text[:cut] + fmt.Sprintf("\n[cut %d bytes]", len(text)-cut)
 	}
-	return os.WriteFile(path, []byte(text), 0o600) == nil
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	_, writeErr := f.WriteString(text)
+	if closeErr := f.Close(); writeErr != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return false
+	}
+	return true
 }
 
 // openWorkerLog creates the log for one run; nil when logging is impossible
