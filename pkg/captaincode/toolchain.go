@@ -131,7 +131,7 @@ func Toolchain() []ToolPin {
 			Rollback: "npm install -g @google/gemini-cli@0.73.0",
 		},
 		{
-			// Kiro CLI 3.10.2 is the build installed on mac-b on 12 December
+			// Kiro CLI 3.10.2 is the build installed on a test Mac on 12 December
 			// 2026; `kiro-cli chat --help` there lists every flag this leg passes
 			// (--v3, --no-interactive, --trust-all-tools, --model, --output-format).
 			// Not live-tested: that needs a signed-in Kiro.
