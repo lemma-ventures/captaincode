@@ -9,11 +9,14 @@ package main
 // agent's narrative, and the history record points at it.
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
@@ -41,20 +44,29 @@ func workerLogsDir() string {
 
 // writePromptFile keeps the exact prompt a worker received beside its log:
 // masked with MaskSecrets, mode 0600, cut at 256 KiB with a "[cut N bytes]"
-// marker. It reports whether the file was written.
+// marker. It reports whether the file was written. openWorkerLog gives each
+// run a log name of its own, and so a prompt path of its own. The file is
+// still created exclusively: os.WriteFile replaced a stale file left at that
+// path and followed a symlink planted there.
 func writePromptFile(path, task string) bool {
 	if strings.TrimSpace(task) == "" {
 		return false
 	}
 	text, _ := captaincode.MaskSecrets(task, "[secret]")
 	if len(text) > promptFileMax {
-		cut := promptFileMax
-		for cut > 0 && (text[cut]&0xC0) == 0x80 {
-			cut--
-		}
+		cut := len(captaincode.CutHead(text, promptFileMax))
 		text = text[:cut] + fmt.Sprintf("\n[cut %d bytes]", len(text)-cut)
 	}
-	return os.WriteFile(path, []byte(text), 0o600) == nil
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	_, writeErr := f.WriteString(text)
+	if closeErr := f.Close(); writeErr != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return false
+	}
+	return true
 }
 
 // openWorkerLog creates the log for one run; nil when logging is impossible
@@ -68,9 +80,22 @@ func openWorkerLog(ws captaincode.Workspace, leg captaincode.Leg, task string) *
 		return nil
 	}
 	now := time.Now()
-	name := fmt.Sprintf("%s-%s.log", newRunID(now), strings.ReplaceAll(string(leg), "/", "_"))
-	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// A run ID is the minute and two hex digits, so two runs of one leg in
+	// the same minute can draw the same name. With append, the second run
+	// wrote into the first one's log and replaced its prompt file (CI, 8 and
+	// 10 December 2026). The log is created new, and a taken name draws again.
+	var (
+		path string
+		f    *os.File
+		err  error
+	)
+	for try := 0; try < 16; try++ {
+		path = filepath.Join(dir, fmt.Sprintf("%s-%s.log", newRunID(now), strings.ReplaceAll(string(leg), "/", "_")))
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
 	if err != nil {
 		return nil
 	}
@@ -89,7 +114,10 @@ func openWorkerLog(ws captaincode.Workspace, leg captaincode.Leg, task string) *
 	// The model the leg dispatches at this effort: "frontier" or "quality"
 	// alone does not say which model ran.
 	model := captaincode.ModelIDAt(leg, ws.Effort)
-	taskLine := headerLine(lastUserTurn(task))
+	// Mask before headerLine cuts at 600: a cut through a key leaves a prefix
+	// the masker no longer recognizes.
+	masked, _ := captaincode.MaskSecrets(lastUserTurn(task), "[secret]")
+	taskLine := headerLine(masked)
 	fmt.Fprintf(f, "# captain worker log\nleg: %s\nmodel: %s\nstarted: %s\ncwd: %s\n%stask: %s\n%s%s---\n",
 		leg, model, now.Format(time.RFC3339), ws.Dir, from, taskLine, typedLine(ws.Typed, taskLine), promptLine)
 	return l
@@ -104,14 +132,14 @@ func headerLine(s string) string {
 // commands included ("/repeat 5 /frontier /claude-cli ..."), when it differs
 // from the task the worker got. The task line has the brain's commands
 // stripped, so a client reusing a past prompt (Galaxy's Reuse, its Arrow-Up
-// history) lost them (2026-12-05). Masked: unlike the task, it is shown and
-// re-sent as is.
+// history) lost them (2026-12-05). Masked like the task line, before the cut
+// and before the comparison, so a prompt with a key in it is not written twice.
 func typedLine(typed, taskLine string) string {
-	t := headerLine(typed)
+	masked, _ := captaincode.MaskSecrets(typed, "[secret]")
+	t := headerLine(masked)
 	if t == "" || t == taskLine {
 		return ""
 	}
-	t, _ = captaincode.MaskSecrets(t, "[secret]")
 	return "typed: " + t + "\n"
 }
 

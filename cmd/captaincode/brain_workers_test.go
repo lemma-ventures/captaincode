@@ -91,8 +91,8 @@ func TestWorkersShowsWhatABusyLegIsDoing(t *testing.T) {
 func TestConcurrentRunsOfOneLegStayVisibleUntilEachEnds(t *testing.T) {
 	b := teamBrain()
 	long, short := gitRepo(t), gitRepo(t)
-	endLong := b.active.begin(captaincode.Workspace{Dir: long, Origin: long}, captaincode.LegClaude, "[user]\nport the engine")
-	endShort := b.active.begin(captaincode.Workspace{Dir: short, Origin: short}, captaincode.LegClaude, "[user]\nfix the readme")
+	endLong := b.active.begin(captaincode.Workspace{Dir: long, Origin: long}, captaincode.LegClaude, "[user]\nport the engine", "")
+	endShort := b.active.begin(captaincode.Workspace{Dir: short, Origin: short}, captaincode.LegClaude, "[user]\nfix the readme", "")
 	t.Cleanup(endLong)
 
 	runs := func(query string) []runRow {

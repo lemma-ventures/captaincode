@@ -2,6 +2,7 @@ package captaincode
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -138,6 +139,23 @@ func TestParseRoadmapLifecycleMatrix(t *testing.T) {
 	assert.Equal(t, "na", bb1.Stages[0].State)
 	assert.Equal(t, "done", bb1.Stages[2].State)
 	assert.Equal(t, "none", bb1.Stages[4].State)
+}
+
+func TestDeliveredRowsOpenWithTheirState(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/ROADMAP.md")
+	require.NoError(t, err)
+	doc := ParseRoadmapDoc("docs/ROADMAP.md", raw)
+	got := map[string]RoadmapColumn{}
+	for _, it := range doc.Items {
+		if it.ID == "P7" || it.ID == "P8" {
+			if _, ok := got[it.ID]; ok {
+				t.Fatalf("id %s is on more than one row", it.ID)
+			}
+			got[it.ID] = it.Column
+		}
+	}
+	assert.Equal(t, RoadmapCompleted, got["P7"], "steps 1-3 are delivered, so the row opens with done")
+	assert.Equal(t, RoadmapDone, got["P8"], "the captain side is built and waits for a brain rebuild")
 }
 
 func TestClassifyRoadmapStatus(t *testing.T) {

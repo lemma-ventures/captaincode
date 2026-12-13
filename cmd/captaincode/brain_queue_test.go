@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -262,4 +264,80 @@ func TestQueueRunsAPromptRestatedLaterOnce(t *testing.T) {
 
 	assert.Equal(t, []string{"yes", "yes, and then publish the report"},
 		run(with("/cursor yes", "/cursor yes, and then publish the report")))
+}
+
+// A queued turn with an unknown slash word is refused on its own: the valid
+// turns queued before it still run.
+func TestQueuedUnknownSlashDoesNotDropEarlierPrompt(t *testing.T) {
+	b := teamBrain()
+	var runs []string
+	b.runWorkerFn = func(leg captaincode.Leg, prompt string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+		runs = append(runs, lastUserTurn(prompt))
+		return leg, captaincode.Result{Text: "first answer"}, nil
+	}
+	rec := httptest.NewRecorder()
+	b.chatCompletions(rec, jsonReq("/v1/chat/completions", map[string]any{
+		"model": "claude", "stream": true,
+		"messages": []map[string]string{
+			{"role": "user", "content": "/claude first task"},
+			{"role": "user", "content": "/fontier second task"},
+		},
+	}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Len(t, runs, 1)
+	assert.Contains(t, runs[0], "first task")
+	assert.Contains(t, rec.Body.String(), "first answer")
+	assert.Contains(t, rec.Body.String(), "Did you mean /frontier?")
+}
+
+func TestUnknownSlashTurnRefused(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, model := range []string{"auto", "claude"} {
+			t.Run(model+"/"+map[bool]string{false: "json", true: "stream"}[stream], func(t *testing.T) {
+				b := teamBrain()
+				runs := 0
+				b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+					runs++
+					return leg, captaincode.Result{Text: "unexpected worker"}, nil
+				}
+				rec := httptest.NewRecorder()
+				b.chatCompletions(rec, jsonReq("/v1/chat/completions", map[string]any{
+					"model": model, "stream": stream,
+					"messages": []map[string]string{{"role": "user", "content": "/fontier do not echo this task"}},
+				}))
+				require.Equal(t, 200, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), "Did you mean /frontier?")
+				assert.NotContains(t, rec.Body.String(), "do not echo this task")
+				assert.Zero(t, runs)
+				assert.Empty(t, b.ledger.Events)
+			})
+		}
+	}
+}
+
+func TestSlashCheckAllowsPathsCustomCommandsAndTitles(t *testing.T) {
+	for _, task := range []string{"/tmp/example/notes.md needs an edit", "/mycmd inspect", "/skills list", "/fontier title"} {
+		t.Run(task, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, ".opencode", "commands"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".opencode", "commands", "mycmd.md"), []byte("fixture"), 0o600))
+			b := teamBrain()
+			runs := 0
+			b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+				runs++
+				return leg, captaincode.Result{Text: "allowed"}, nil
+			}
+			messages := []map[string]string{{"role": "user", "content": task}}
+			if task == "/fontier title" {
+				messages = append([]map[string]string{{"role": "system", "content": "You are a title generator. Name this conversation."}}, messages...)
+			}
+			req := jsonReq("/v1/chat/completions", map[string]any{"model": "claude", "messages": messages})
+			req.Header.Set("X-Captain-Cwd", dir)
+			rec := httptest.NewRecorder()
+			b.chatCompletions(rec, req)
+			require.Equal(t, 200, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "allowed")
+			assert.Equal(t, 1, runs)
+		})
+	}
 }

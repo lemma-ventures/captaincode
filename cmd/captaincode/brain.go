@@ -495,6 +495,14 @@ type brain struct {
 
 	// chatFn stubs one repeat round in tests; nil → a real chatCompletions call.
 	chatFn func(w *captureWriter)
+	// lastRoundTask is the task text the last /repeat round was given.
+	// Tests read it. The running brain does not log it.
+	lastRoundTask string
+	// roundBrief, when set, is the brief a /repeat round starts from.
+	// Tests set it. The running brain leaves it nil and reads the board.
+	// The text is the brief. waits is true when nothing is left to build
+	// without the user. The function makes no model call.
+	roundBrief func(dir string) (text string, waits bool, reason string)
 	// judgeFn stubs the injection judge in tests (brain_inbox.go).
 	judgeFn func(leg captaincode.Leg, message string) (captaincode.JudgeVerdict, bool)
 	// sessionDirFn reads an opencode session's folder (brain_sentgate.go);
@@ -1630,6 +1638,20 @@ func (b *brain) runWorkerRerouted(ws captaincode.Workspace, leg captaincode.Leg,
 // that reservation instead of a second one, and is reconciled here like every
 // other call - one reserve and one reconcile per provider call (ROADMAP Q5).
 func (b *brain) runWorkerReroutedHeld(ws captaincode.Workspace, leg captaincode.Leg, prompt string, onDelta, onStatus func(string), taskID string, held bool) (captaincode.Leg, captaincode.Result, error) {
+	return b.runWorkerChain(ws, leg, prompt, onDelta, onStatus, taskID, taskID, held)
+}
+
+// runWorkerShown is runWorkerRerouted for a run whose calls the task's
+// budget does not count (a team worker, /frontier, a narration nudge): it
+// draws on no budget, but the live run still shows the task it serves, so a
+// panel can match it to the end record that carries the same ID.
+func (b *brain) runWorkerShown(ws captaincode.Workspace, leg captaincode.Leg, prompt string, onDelta, onStatus func(string), taskID string) (captaincode.Leg, captaincode.Result, error) {
+	return b.runWorkerChain(ws, leg, prompt, onDelta, onStatus, "", taskID, false)
+}
+
+// runWorkerChain runs the chain: taskID is the budget identity, liveID the
+// task the live run shows.
+func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, prompt string, onDelta, onStatus func(string), taskID, liveID string, held bool) (captaincode.Leg, captaincode.Result, error) {
 	if err := b.presenceBudget(ws, taskID); err != nil {
 		if held {
 			b.releaseAttempt(taskID)
@@ -1678,7 +1700,7 @@ func (b *brain) runWorkerReroutedHeld(ws captaincode.Workspace, leg captaincode.
 		b.inflightRuns.Add(1)
 		b.markLastBusy()
 		defer b.inflightRuns.Add(-1)
-		defer b.active.begin(ws, l, prompt)()
+		defer b.active.begin(ws, l, prompt, liveID)()
 		// /interrupt typed while the turn was still being prepared (compaction,
 		// routing): the worker never starts - the prompt is withdrawn, nothing
 		// spent (2026-09-18; before, "no worker is running" and the turn ran).
@@ -2170,7 +2192,7 @@ func narrationOnly(out string) bool {
 
 // nudgeNarration reruns a worker once when it returned intentions instead of
 // a deliverable, with the contract stated as bluntly as possible.
-func (b *brain) nudgeNarration(ws captaincode.Workspace, leg captaincode.Leg, prompt string, res captaincode.Result, onDelta, onStatus func(string)) captaincode.Result {
+func (b *brain) nudgeNarration(ws captaincode.Workspace, leg captaincode.Leg, prompt string, res captaincode.Result, onDelta, onStatus func(string), taskID string) captaincode.Result {
 	if !narrationOnly(res.Text) {
 		return res
 	}
@@ -2180,7 +2202,7 @@ func (b *brain) nudgeNarration(ws captaincode.Workspace, leg captaincode.Leg, pr
 		onDelta("\n\n[captain: that was narration without a deliverable - nudging " + string(leg) + " to produce it]\n\n")
 	}
 	nudge := prompt + "\n\n[captain] Your previous attempt ended with intentions (\"" + promptPeek(res.Text) + "\") and NO deliverable. Produce the complete deliverable NOW, in this turn."
-	_, res2, err := b.runWorkerRerouted(ws, leg, nudge, onDelta, onStatus, "")
+	_, res2, err := b.runWorkerShown(ws, leg, nudge, onDelta, onStatus, taskID)
 	if err != nil || strings.TrimSpace(res2.Text) == "" {
 		return res // keep the narration rather than an error
 	}

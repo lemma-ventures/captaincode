@@ -21,6 +21,7 @@ import (
 // activeRun is a worker currently executing.
 type activeRun struct {
 	leg     captaincode.Leg
+	taskID  string // the task the run serves; its end record carries the same ID
 	started time.Time
 	task    string
 	dir     string             // the workspace the run is for
@@ -40,7 +41,8 @@ type activeRuns struct {
 }
 
 // begin records a run and returns the function that ends exactly that run.
-func (a *activeRuns) begin(ws captaincode.Workspace, l captaincode.Leg, task string) (end func()) {
+// taskID is "" only for a run that serves no task (a session title).
+func (a *activeRuns) begin(ws captaincode.Workspace, l captaincode.Leg, task, taskID string) (end func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.runs == nil {
@@ -48,7 +50,7 @@ func (a *activeRuns) begin(ws captaincode.Workspace, l captaincode.Leg, task str
 	}
 	a.next++
 	id := a.next
-	a.runs[id] = activeRun{leg: l, started: time.Now(), task: promptPeek(lastUserTurn(task)), dir: ws.Dir, origin: ws.Origin, effort: ws.Effort}
+	a.runs[id] = activeRun{leg: l, taskID: taskID, started: time.Now(), task: promptPeek(lastUserTurn(task)), dir: ws.Dir, origin: ws.Origin, effort: ws.Effort}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -87,6 +89,7 @@ func (a *activeRuns) snapshot() map[captaincode.Leg]activeRun {
 // machine (several TUIs, several folders) rather than one row per leg.
 type runRow struct {
 	Leg       string `json:"leg"`
+	TaskID    string `json:"task_id,omitempty"` // the identity the run's end record in routing.jsonl carries
 	Task      string `json:"task,omitempty"`
 	Effort    string `json:"effort,omitempty"`
 	ElapsedMs int64  `json:"elapsed_ms"`
@@ -99,6 +102,7 @@ type workerRow struct {
 	Leg          string `json:"leg"`
 	Status       string `json:"status"` // busy | cooling | idle
 	Title        string `json:"title"`
+	TaskID       string `json:"task_id,omitempty"`
 	Task         string `json:"task,omitempty"`
 	Effort       string `json:"effort,omitempty"` // the running request's effort (max = the ceiling)
 	Runs         int    `json:"runs"`
@@ -125,7 +129,7 @@ func (b *brain) workers(w http.ResponseWriter, r *http.Request) {
 			live[run.leg] = run
 		}
 		runs = append(runs, runRow{
-			Leg: string(run.leg), Task: run.task, Effort: string(run.effort),
+			Leg: string(run.leg), TaskID: run.taskID, Task: run.task, Effort: string(run.effort),
 			ElapsedMs: now.Sub(run.started).Milliseconds(), Started: run.started.UnixMilli(),
 			Dir: run.dir, Origin: run.origin,
 		})
@@ -153,7 +157,7 @@ func (b *brain) workers(w http.ResponseWriter, r *http.Request) {
 		}
 		if run, ok := live[l]; ok {
 			row.Status = "busy"
-			row.Task = run.task
+			row.TaskID, row.Task = run.taskID, run.task
 			row.Effort = string(run.effort)
 			row.ElapsedMs = now.Sub(run.started).Milliseconds()
 			if mine && run.origin != "" && filepath.Clean(run.origin) != dir {

@@ -84,9 +84,11 @@ func (b *brain) takeTeamPlan(task string) (captaincode.Plan, bool) {
 var errOpenShellTeam = errors.New("openshell workers cannot join a host team; use /team /openshell <task> for a sandbox-only team, typed /openshell ... + /openshell ... stages, or captain openshell --team")
 
 // runWorker executes one team worker; stubbed in tests. The default carries
-// the full resilience stack (stall watchdog, provider-down reroute).
-func (b *brain) runWorker(ws captaincode.Workspace, leg captaincode.Leg, brief string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
-	return b.runWorkerRerouted(ws, leg, brief, onDelta, onStatus, "")
+// the full resilience stack (stall watchdog, provider-down reroute). taskID
+// is the team's task: the live run shows it; the budget does not count the
+// worker's calls (it covers the director's rulings).
+func (b *brain) runWorker(ws captaincode.Workspace, leg captaincode.Leg, brief string, onDelta, onStatus func(string), taskID string) (captaincode.Leg, captaincode.Result, error) {
+	return b.runWorkerShown(ws, leg, brief, onDelta, onStatus, taskID)
 }
 
 // teamWorkerPrompt gives a team worker what the solo path always gave it - the
@@ -295,7 +297,7 @@ func (b *brain) teamChat(w http.ResponseWriter, req oaiChatReq, prompt string) {
 		taskID := b.openTaskAt(req.ws.Dir, task)
 		w.Header().Set("X-Captain-Task-ID", taskID) // Q13: the session's outcome words act on it
 		b.noteTurnTask(req.turn, taskID)
-		leg, res, err := b.runWorker(req.ws, wk.Leg, b.teamWorkerPrompt(req.ws, prompt, wk.Brief, wk.Leg, taskID), nil, feed.note)
+		leg, res, err := b.runWorker(req.ws, wk.Leg, b.teamWorkerPrompt(req.ws, prompt, wk.Brief, wk.Leg, taskID), nil, feed.note, taskID)
 		feed.close()
 		if r2, e2, note := b.salvagePartial(leg, res, err); note != "" {
 			res, err = r2, e2
@@ -312,7 +314,7 @@ func (b *brain) teamChat(w http.ResponseWriter, req oaiChatReq, prompt string) {
 		}
 		recordRunHistory(hist)
 		fmt.Printf("captain brain: team single worker %s done in %s (%d chars)\n", leg, time.Since(t0).Round(time.Millisecond), len(res.Text))
-		go b.recordRunAt(leg, prompt, res, req.ws, "", 1, "", "", shelf.Refs()...)
+		go b.recordRunAt(leg, prompt, res, req.ws, taskID, 1, "", "", shelf.Refs()...)
 		emit(res.Text)
 		finish()
 		return
@@ -392,7 +394,7 @@ func (b *brain) teamChat(w http.ResponseWriter, req oaiChatReq, prompt string) {
 		ws.Steer.Describe(wk.Leg, wk.Brief) // a /btw is routed by the briefs (brain_btw.go)
 		leg, res, err := b.runWorker(ws, wk.Leg, b.teamWorkerPrompt(ws, prompt, wk.Brief, wk.Leg, taskID), nil, func(s string) {
 			status(fmt.Sprintf("[%s] %s\n", wk.Leg, s))
-		})
+		}, taskID)
 		// Salvage a capped or rate-limited worker's output rather than
 		// losing the stage.
 		if r2, e2, note := b.salvagePartial(leg, res, err); note != "" {
@@ -665,7 +667,7 @@ func (b *brain) frontierChat(w http.ResponseWriter, req oaiChatReq, prompt strin
 	// way a /team /frontier plan already did. Calling the frontier runner
 	// directly returned the 429 to the TUI, which retried four times in
 	// twenty seconds and gave up (live 2026-09-12).
-	ranLeg, res, err := b.runWorkerRerouted(ws, lead, prompt, func(d string) { feed.touch(); emit(d) }, feed.note, "")
+	ranLeg, res, err := b.runWorkerShown(ws, lead, prompt, func(d string) { feed.touch(); emit(d) }, feed.note, taskID)
 	feed.close()
 	if err != nil {
 		fmt.Printf("captain brain: frontier error in %s - %v\n", time.Since(t0).Round(time.Millisecond), err)

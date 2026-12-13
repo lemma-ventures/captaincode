@@ -83,6 +83,10 @@ func (w *superviseWatch) status(s string) {
 	if w == nil {
 		return
 	}
+	// The wrapped callback gets a tool's full input behind the separator, for
+	// the worker log. The decision leg is another provider: it sees the short
+	// line only.
+	s, _ = captaincode.StatusParts(s)
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return
