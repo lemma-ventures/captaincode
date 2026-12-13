@@ -23,7 +23,7 @@ import (
 // routeSuffix is the route a spec runs on, as its word spells it.
 func routeSuffix(s LegSpec) string {
 	switch s.Transport {
-	case TransportClaudeCLI, TransportCursorCLI, TransportCodexCLI, TransportGrokCLI:
+	case TransportClaudeCLI, TransportCursorCLI, TransportCodexCLI, TransportGrokCLI, TransportGeminiCLI, TransportErgoCLI:
 		return "cli"
 	case "", TransportOpencode:
 		if s.Provider == "openrouter" {

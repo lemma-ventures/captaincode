@@ -121,6 +121,26 @@ func Toolchain() []ToolPin {
 			Upgrade:  "grok update",
 			Rollback: "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.40",
 		},
+		{
+			// Gemini CLI 0.73.0 is the headless page these args were read
+			// from (12 December 2026). Not live-tested.
+			Bin: "gemini", Transport: TransportGeminiCLI, VersionArgs: []string{"--version"},
+			Tested: "0.73.0", Min: "0.73.0",
+			Install:  "npm install -g @google/gemini-cli@0.73.0",
+			Upgrade:  "npm install -g @google/gemini-cli@latest",
+			Rollback: "npm install -g @google/gemini-cli@0.73.0",
+		},
+		{
+			// Kiro CLI 3.10.2 is the build installed on mac-b on 12 December
+			// 2026; `kiro-cli chat --help` there lists every flag this leg passes
+			// (--v3, --no-interactive, --trust-all-tools, --model, --output-format).
+			// Not live-tested: that needs a signed-in Kiro.
+			Bin: "kiro-cli", Transport: TransportErgoCLI, VersionArgs: []string{"--version"},
+			Tested: "3.10.2", Min: "3.5.0",
+			Install:  "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.10.2",
+			Upgrade:  "curl -fsSL https://cli.kiro.dev/install | bash",
+			Rollback: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.10.2",
+		},
 	}
 }
 

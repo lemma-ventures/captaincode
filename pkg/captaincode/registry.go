@@ -233,11 +233,11 @@ var defaultLegSpecs = []LegSpec{
 	{ID: LegGeminiCLI, Transport: TransportGeminiCLI, Model: "auto", AA: "",
 		Ctx: 1048576, Vision: true, NamedOnly: true, Display: "Gemini CLI (captain · gemini -p, auto)",
 		MaxClass: ClassHigh,
-		Note: "Google's Gemini CLI on this host (gemini -p --output-format stream-json, defaults to `auto`; CAPTAIN_GEMINI_CLI_MODEL pins one), on its own login (gcloud auth application-default login) or GOOGLE_GENAI_API_KEY; runs only when named (/gemini-cli). Not multimodal here because the headless JSON mode sends text prompts over a pipe. Uses --approval-mode yolo for typed turns."},
+		Note:     "Google's Gemini CLI on this host (gemini -p --output-format stream-json, defaults to `auto`; CAPTAIN_GEMINI_CLI_MODEL pins one), on its own login (gcloud auth application-default login) or GOOGLE_GENAI_API_KEY; runs only when named (/gemini-cli). Not multimodal here because the headless JSON mode sends text prompts over a pipe. Uses --approval-mode yolo for typed turns."},
 	{ID: LegErgo, Transport: TransportErgoCLI, Model: "amazon-ergo", AA: "",
 		Ctx: 131072, NamedOnly: true, Open: boolp(true), Display: "Ergo (captain · kiro-cli chat, amazon-ergo)",
 		MaxClass: ClassHigh,
-		Note: "Amazon Ergo through Kiro CLI on this host (kiro-cli chat --v3 --no-interactive --model amazon-ergo; CAPTAIN_ERGO_MODEL and CAPTAIN_ERGO_EFFORT pin model and effort), via https://kiro.dev/docs/cli/. Ergo has no coding-agent binary of its own; Kiro is the agent. Runs only when named (/ergo, /ergo-cli). Not multimodal because Kiro does not support vision flags in headless mode."},
+		Note:     "Amazon Ergo through Kiro CLI on this host (kiro-cli chat --v3 --no-interactive --model amazon-ergo; CAPTAIN_ERGO_MODEL and CAPTAIN_ERGO_EFFORT pin model and effort), via https://kiro.dev/docs/cli/. Ergo has no coding-agent binary of its own; Kiro is the agent. Runs only when named (/ergo, /ergo-cli). Not multimodal because Kiro does not support vision flags in headless mode."},
 	// openshell carries no prior (0): it is a sandbox around a worker, not a
 	// model, so it sits at the foot of AllLegs and AutoRoutes keeps it off the
 	// ladder and the failover chain.
@@ -414,7 +414,7 @@ func validateSpec(s LegSpec) error {
 		if s.Provider == "" || s.Model == "" {
 			return errors.New("system-one legs need provider and model")
 		}
-	case TransportClaudeCLI, TransportCursorCLI, TransportCodexCLI, TransportGrokCLI:
+	case TransportClaudeCLI, TransportCursorCLI, TransportCodexCLI, TransportGrokCLI, TransportGeminiCLI, TransportErgoCLI:
 	default:
 		return fmt.Errorf("unknown transport %q", s.Transport)
 	}

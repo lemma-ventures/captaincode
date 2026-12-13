@@ -126,6 +126,20 @@ var transportScopes = map[Transport]map[ScopeDimension]ScopeFact{
 		ScopeDimSubprocess: {Enforcement: ScopeEnfNo, Note: "--always-approve auto-allows commands but does not restrict them"},
 		ScopeDimToolSet:    {Enforcement: ScopeEnfNo, Note: "--tools / --disallowed-tools exist but captain passes none"},
 	},
+	TransportGeminiCLI: {
+		ScopeDimWritePaths: {Enforcement: ScopeEnfNo, Note: "--approval-mode controls approval, not path scope"},
+		ScopeDimReadPaths:  {Enforcement: ScopeEnfNo},
+		ScopeDimNetwork:    {Enforcement: ScopeEnfNo},
+		ScopeDimSubprocess: {Enforcement: ScopeEnfNo, Note: "yolo auto-approves commands but does not restrict them"},
+		ScopeDimToolSet:    {Enforcement: ScopeEnfNo, Note: "captain passes no tool allow-list"},
+	},
+	TransportErgoCLI: {
+		ScopeDimWritePaths: {Enforcement: ScopeEnfNo, Note: "--trust-all-tools controls approval, not path scope; a trusted tool can run outside the workspace"},
+		ScopeDimReadPaths:  {Enforcement: ScopeEnfNo},
+		ScopeDimNetwork:    {Enforcement: ScopeEnfNo, Note: "captain does not pass --sandbox"},
+		ScopeDimSubprocess: {Enforcement: ScopeEnfNo, Note: "--trust-all-tools auto-approves commands but does not restrict them"},
+		ScopeDimToolSet:    {Enforcement: ScopeEnfNo, Note: "captain passes no --trust-tools list"},
+	},
 	TransportOpencode: {
 		ScopeDimWritePaths: {Enforcement: ScopeEnfNo, Note: "tool policy is the fork's session config, not a per-run argument"},
 		ScopeDimReadPaths:  {Enforcement: ScopeEnfNo},
