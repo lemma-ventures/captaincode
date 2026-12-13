@@ -44,20 +44,29 @@ func workerLogsDir() string {
 
 // writePromptFile keeps the exact prompt a worker received beside its log:
 // masked with MaskSecrets, mode 0600, cut at 256 KiB with a "[cut N bytes]"
-// marker. It reports whether the file was written.
+// marker. It reports whether the file was written. openWorkerLog gives each
+// run a log name of its own, and so a prompt path of its own. The file is
+// still created exclusively: os.WriteFile replaced a stale file left at that
+// path and followed a symlink planted there.
 func writePromptFile(path, task string) bool {
 	if strings.TrimSpace(task) == "" {
 		return false
 	}
 	text, _ := captaincode.MaskSecrets(task, "[secret]")
 	if len(text) > promptFileMax {
-		cut := promptFileMax
-		for cut > 0 && (text[cut]&0xC0) == 0x80 {
-			cut--
-		}
+		cut := len(captaincode.CutHead(text, promptFileMax))
 		text = text[:cut] + fmt.Sprintf("\n[cut %d bytes]", len(text)-cut)
 	}
-	return os.WriteFile(path, []byte(text), 0o600) == nil
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	_, writeErr := f.WriteString(text)
+	if closeErr := f.Close(); writeErr != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return false
+	}
+	return true
 }
 
 // openWorkerLog creates the log for one run; nil when logging is impossible
@@ -105,7 +114,10 @@ func openWorkerLog(ws captaincode.Workspace, leg captaincode.Leg, task string) *
 	// The model the leg dispatches at this effort: "frontier" or "quality"
 	// alone does not say which model ran.
 	model := captaincode.ModelIDAt(leg, ws.Effort)
-	taskLine := headerLine(lastUserTurn(task))
+	// Mask before headerLine cuts at 600: a cut through a key leaves a prefix
+	// the masker no longer recognizes.
+	masked, _ := captaincode.MaskSecrets(lastUserTurn(task), "[secret]")
+	taskLine := headerLine(masked)
 	fmt.Fprintf(f, "# captain worker log\nleg: %s\nmodel: %s\nstarted: %s\ncwd: %s\n%stask: %s\n%s%s---\n",
 		leg, model, now.Format(time.RFC3339), ws.Dir, from, taskLine, typedLine(ws.Typed, taskLine), promptLine)
 	return l
@@ -120,14 +132,14 @@ func headerLine(s string) string {
 // commands included ("/repeat 5 /frontier /claude-cli ..."), when it differs
 // from the task the worker got. The task line has the brain's commands
 // stripped, so a client reusing a past prompt (Galaxy's Reuse, its Arrow-Up
-// history) lost them (2026-12-05). Masked: unlike the task, it is shown and
-// re-sent as is.
+// history) lost them (2026-12-05). Masked like the task line, before the cut
+// and before the comparison, so a prompt with a key in it is not written twice.
 func typedLine(typed, taskLine string) string {
-	t := headerLine(typed)
+	masked, _ := captaincode.MaskSecrets(typed, "[secret]")
+	t := headerLine(masked)
 	if t == "" || t == taskLine {
 		return ""
 	}
-	t, _ = captaincode.MaskSecrets(t, "[secret]")
 	return "typed: " + t + "\n"
 }
 

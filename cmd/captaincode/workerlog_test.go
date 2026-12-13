@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -209,6 +210,37 @@ func TestStatusPartsLeavesPlainStatusesAlone(t *testing.T) {
 	assert.Equal(t, "", input)
 	assert.Equal(t, "", captaincode.StatusInput("", "ignored"))
 	assert.Equal(t, "⚙ bash", captaincode.StatusInput("⚙ bash", ""), "no input, no change")
+}
+
+func TestWorkerLogMasksHeaderBeforeCut(t *testing.T) {
+	runsHome(t)
+	prompt := "[user]\nAPI_KEY=" + strings.Repeat("fixture", 150)
+	l := openWorkerLog(defaultWorkspace(), captaincode.LegGrok, prompt)
+	require.NotNil(t, l)
+	l.close(captaincode.Result{}, nil)
+	body, err := os.ReadFile(l.path)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "task: API_KEY=[secret]\n")
+	assert.NotContains(t, string(body), "fixture")
+}
+
+func TestPromptFileRefusesExistingPaths(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(fmt.Sprint(symlink), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "prompt.md")
+			target := path + ".target"
+			require.NoError(t, os.WriteFile(target, []byte("keep"), 0o644))
+			if symlink {
+				require.NoError(t, os.Symlink(target, path))
+			} else {
+				require.NoError(t, os.WriteFile(path, []byte("keep"), 0o644))
+			}
+			assert.False(t, writePromptFile(path, "replacement"))
+			body, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "keep", string(body))
+		})
+	}
 }
 
 // Two runs of one leg in the same minute drew the same run ID: the second

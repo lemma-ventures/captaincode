@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -206,4 +207,24 @@ func TestOpencodeToolDetailFallsBackToTheInput(t *testing.T) {
 	if got := opencodeToolDetail("Runs the suite", cmd); got != "Runs the suite" {
 		t.Errorf("a title still wins: %q", got)
 	}
+}
+
+func TestStatusInputCutKeepsUTF8(t *testing.T) {
+	input := strings.Repeat("x", statusInputMax-1) + "世界"
+	show, full := StatusParts(StatusInput("⚙ edit file", input))
+	assert.Equal(t, "⚙ edit file", show)
+	assert.True(t, utf8.ValidString(full))
+	assert.Equal(t, strings.Repeat("x", statusInputMax-1)+"\n[cut 6 bytes]", full)
+	assert.True(t, utf8.ValidString(workerStatus("shell", strings.Repeat("x", statusMaxDetail-1)+"世界")))
+}
+
+func TestStatusInputMasksBeforeCutting(t *testing.T) {
+	input := strings.Repeat("x", statusInputMax-20) + " API_KEY=" + strings.Repeat("fixture", 100)
+	show, full := StatusParts(StatusInput(workerStatus("shell", input), input))
+	assert.NotContains(t, full, "fixture")
+	assert.True(t, strings.HasSuffix(full, "API_KEY=[secret]"), "mask before applying the size limit")
+	assert.LessOrEqual(t, len(show), len("⚙ shell ")+statusMaxDetail+len("…"))
+
+	short := workerStatus("shell", "API_KEY="+strings.Repeat("fixture", 100))
+	assert.Equal(t, "⚙ shell API_KEY=[secret]", short, "the display masks the whole value before cutting")
 }

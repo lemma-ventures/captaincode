@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,12 @@ func TestSuperviseWatchKeepsTheActionTailAndTeesTheCallback(t *testing.T) {
 	assert.Equal(t, captaincode.LegClaude, snap.Leg)
 	assert.Contains(t, snap.Recent, "bash cargo build --release")
 	assert.Less(t, snap.Quiet, time.Second, "a status just arrived, so the worker is not quiet")
+	// A tool status carries the full input for the worker log; the decision
+	// leg sees the short line only.
+	w.status(captaincode.StatusInput("⚙ shell run tests", "full input stays local"))
+	snap = w.snapshot()
+	assert.Equal(t, "⚙ shell run tests", snap.LastDetail)
+	assert.NotContains(t, strings.Join(snap.Recent, "\n"), "full input stays local")
 }
 
 // The drift question is asked against the repository's own guidance, or not
