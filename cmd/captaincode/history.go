@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -71,11 +72,17 @@ func historyDir() string {
 
 // newRunID is time-ordered so ids sort the way runs happened.
 func newRunID(at time.Time) string {
-	return fmt.Sprintf("r%s%s", at.Format("0102-1504"), randSuffix())
+	return fmt.Sprintf("r%s%s", at.Format("0102-1504"), runSuffix())
 }
 
+// runSuffix is randSuffix. A test replaces it to force two equal run IDs.
+var runSuffix = randSuffix
+
+// randSuffix is two random hex digits. It was the clock modulo 251, which
+// repeats when two calls fall in one clock tick, so a retry after a taken
+// name could draw the same name again.
 func randSuffix() string {
-	return fmt.Sprintf("%02x", time.Now().UnixNano()%251)
+	return fmt.Sprintf("%02x", rand.IntN(256))
 }
 
 // recordRunHistory appends one turn. Failures are recorded too: a turn that
