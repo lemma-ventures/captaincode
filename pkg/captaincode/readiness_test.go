@@ -2,6 +2,9 @@ package captaincode
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -171,4 +174,41 @@ func TestAllSkipsTheDisabledAndCoversTheRegistry(t *testing.T) {
 func TestStripANSIUnwrapsARedrawnCLIAnswer(t *testing.T) {
 	// cursor-agent's "Not logged in" arrives inside its progress redraw.
 	assert.Contains(t, stripANSI("\x1b[2K\x1b[G\n Not logged in\n"), "Not logged in")
+}
+
+// fakeCLI puts an executable named bin on PATH that prints answer and exits
+// with code, standing in for an agent CLI's status command.
+func fakeCLI(t *testing.T, bin, answer string, code int) {
+	t.Helper()
+	dir := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nexit %d\n", answer, code)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, bin), []byte(script), 0o755))
+	t.Setenv("PATH", dir)
+}
+
+func TestALoggedOutCodexIsNotReady(t *testing.T) {
+	// Codex logged out: luna, codex and codex-cli reported ready, the router
+	// sent work to them, and each failed at dispatch asking for
+	// OPENAI_API_KEY. `codex login status` answers without starting a session.
+	fakeCLI(t, "codex", "Not logged in", 1)
+	t.Setenv("OPENAI_API_KEY", "")
+	ok, why := CLILoginState(TransportCodexCLI)
+	assert.False(t, ok)
+	assert.Contains(t, why, "codex login", "the reason names the fix")
+}
+
+func TestALoggedInCodexIsReady(t *testing.T) {
+	fakeCLI(t, "codex", "Logged in using ChatGPT", 0)
+	t.Setenv("OPENAI_API_KEY", "")
+	ok, _ := CLILoginState(TransportCodexCLI)
+	assert.True(t, ok)
+}
+
+func TestCodexWithAnAPIKeyIsReadyWithoutALogin(t *testing.T) {
+	// With no ChatGPT login, captain points codex at the API-key provider,
+	// which reads OPENAI_API_KEY: the key is enough.
+	fakeCLI(t, "codex", "Not logged in", 1)
+	t.Setenv("OPENAI_API_KEY", "set")
+	ok, _ := CLILoginState(TransportCodexCLI)
+	assert.True(t, ok)
 }

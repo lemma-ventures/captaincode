@@ -290,8 +290,15 @@ func CLILoginState(t Transport) (bool, string) {
 		// `grok models` prints "You are not authenticated." without a login
 		// and starts no session.
 		args = []string{"models"}
+	case TransportCodexCLI:
+		// Without a ChatGPT login, captain points codex at the API-key
+		// provider (CodexProxyArgs), so a key in the environment is enough.
+		if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != "" {
+			return true, ""
+		}
+		// `codex login status` prints "Not logged in" and starts no session.
+		args = []string{"login", "status"}
 	default:
-		// codex exec has no status subcommand that does not start a session.
 		return true, ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
