@@ -64,7 +64,7 @@ func (th *repeatThread) roundsSoFar() string {
 	}
 	var gists []string
 	for _, r := range th.carried[:full] {
-		gists = append(gists, fmt.Sprintf("- %s: %s", r.label, captaincode.CutHead(oneLine(r.gist), repeatCarryGist)))
+		gists = append(gists, indentRecordLines(fmt.Sprintf("- %s: %s", r.label, captaincode.CutHead(oneLine(r.gist), repeatCarryGist))))
 	}
 	if len(gists) > 0 {
 		kept, size := len(gists), 0
@@ -84,7 +84,7 @@ func (th *repeatThread) roundsSoFar() string {
 		if strings.TrimSpace(text) == "" {
 			text = r.gist
 		}
-		fmt.Fprintf(&b, "\n\n--- %s ---\n%s", r.label, strings.TrimSpace(text))
+		fmt.Fprintf(&b, "\n\n--- %s ---\n%s", r.label, indentRecordLines(strings.TrimSpace(text)))
 	}
 	return b.String()
 }

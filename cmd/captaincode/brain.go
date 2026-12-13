@@ -495,6 +495,14 @@ type brain struct {
 
 	// chatFn stubs one repeat round in tests; nil → a real chatCompletions call.
 	chatFn func(w *captureWriter)
+	// lastRoundTask is the task text the last /repeat round was given.
+	// Tests read it. The running brain does not log it.
+	lastRoundTask string
+	// roundBrief, when set, is the brief a /repeat round starts from.
+	// Tests set it. The running brain leaves it nil and reads the board.
+	// The text is the brief. waits is true when nothing is left to build
+	// without the user. The function makes no model call.
+	roundBrief func(dir string) (text string, waits bool, reason string)
 	// judgeFn stubs the injection judge in tests (brain_inbox.go).
 	judgeFn func(leg captaincode.Leg, message string) (captaincode.JudgeVerdict, bool)
 	// sessionDirFn reads an opencode session's folder (brain_sentgate.go);
