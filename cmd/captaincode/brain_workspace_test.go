@@ -141,7 +141,7 @@ func TestSidebarSeesOnlyItsOwnWorkspace(t *testing.T) {
 	qmx := t.TempDir()
 	ash := t.TempDir()
 	b := teamBrain()
-	b.active.begin(captaincode.Workspace{Dir: ash}, captaincode.LegGrok, "[user]\noptimize ash")
+	b.active.begin(captaincode.Workspace{Dir: ash}, captaincode.LegGrok, "[user]\noptimize ash", "")
 	b.pushActivity(activity{Dir: ash, Kind: "run", Leg: "grok", Text: "optimize ash"})
 	b.pushActivity(activity{Dir: qmx, Kind: "run", Leg: "free", Text: "review qmx"})
 	b.pushActivity(activity{Kind: "route", Leg: "director", Text: "director recovered"}) // machine-wide
