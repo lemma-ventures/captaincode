@@ -1009,7 +1009,7 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			req.outcome.needLogin(err)
 		}
 		if err == nil {
-			res = b.nudgeNarration(req.ws, ranLeg, prompt, res, nil, nil)
+			res = b.nudgeNarration(req.ws, ranLeg, prompt, res, nil, nil, taskID)
 		}
 		var esc *captaincode.EscalationOutcome
 		if err == nil && !titleReq {
@@ -1168,7 +1168,7 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	leg = ranLeg
 	if err == nil {
-		res = b.nudgeNarration(req.ws, leg, prompt, res, answer, feed.note)
+		res = b.nudgeNarration(req.ws, leg, prompt, res, answer, feed.note, taskID)
 	}
 	// Stage 4: verify what changed against the repository's own tests, and
 	// buy a repair, an effort step and a leg step when they fail - each
