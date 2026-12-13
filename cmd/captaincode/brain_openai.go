@@ -416,23 +416,6 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	req.ws.Session = sessions.of(req.ws.Dir)
 	req.internal = r.Context().Value(noDedupeKey{}) != nil
 	req.outcome, _ = r.Context().Value(turnOutcomeKey{}).(*turnOutcome)
-	if !isTitleTurn(req.Messages) {
-		raw := lastUserRaw(req.Messages)
-		forced := captaincode.Leg(captaincode.LeadingForced(captaincode.HoistLeading(raw)))
-		if captaincode.KnownLeg(forced) && !captaincode.ServesTasks(forced) {
-			emit, _, finish := newCompletionWriter(w, req, "captain")
-			emit(fmt.Sprintf("/%s is a %v - `captain jev classify <task>` asks it a question", forced, captaincode.ErrDecisionLeg))
-			finish()
-			return
-		}
-		if message := captaincode.UnknownSlash(raw, captaincode.CustomSlashWords(req.ws.Dir)); message != "" {
-			fmt.Printf("captain brain: refused an unknown slash word\n")
-			emit, _, finish := newCompletionWriter(w, req, "captain")
-			emit(message)
-			finish()
-			return
-		}
-	}
 	// A prompt the user deleted while it was queued never runs: when it is
 	// all that waits, the turn says so and ends; otherwise it is dropped
 	// from the transcript the turn replays.
@@ -547,6 +530,27 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		b.markHandled(key)
 		defer captaincode.BeginTurn(key)()
+	}
+	// Check each turn after the queue is split, and after it is marked handled
+	// so a replayed transcript does not refuse it again. Checked on the whole
+	// request, an unknown word in the last queued turn dropped the valid
+	// turns queued before it.
+	if !isTitleTurn(req.Messages) {
+		raw := lastUserRaw(req.Messages)
+		forced := captaincode.Leg(captaincode.LeadingForced(captaincode.HoistLeading(raw)))
+		if captaincode.KnownLeg(forced) && !captaincode.ServesTasks(forced) {
+			emit, _, finish := newCompletionWriter(w, req, "captain")
+			emit(fmt.Sprintf("/%s is a %v - `captain jev classify <task>` asks it a question", forced, captaincode.ErrDecisionLeg))
+			finish()
+			return
+		}
+		if message := captaincode.UnknownSlash(raw, captaincode.CustomSlashWords(req.ws.Dir)); message != "" {
+			fmt.Printf("captain brain: refused an unknown slash word\n")
+			emit, _, finish := newCompletionWriter(w, req, "captain")
+			emit(message)
+			finish()
+			return
+		}
 	}
 	// Modifiers compose with control words in either order: "/oss /repeat 5
 	// <task>" is "/repeat 5 /oss <task>" (hoist.go). Canonicalize the last
