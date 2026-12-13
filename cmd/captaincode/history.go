@@ -92,7 +92,7 @@ func recordRunHistory(r runRecord) string {
 		r.At = time.Now()
 	}
 	if r.ID == "" {
-		r.ID = newRunID(r.At)
+		r.ID = freshRunID(dir, r.At)
 	}
 	line, err := json.Marshal(r)
 	if err != nil {
