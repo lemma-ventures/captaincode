@@ -35,11 +35,22 @@ keys, link folders, or change settings.
 
 ```sh
 captain presence link repo /path/to/repository
+captain presence link tools git@github.com:example/tools.git   # not cloned here yet
 captain presence enroll operator --origin http://localhost:8781
 captain presence list
 captain presence remove operator CREDENTIAL_ID
 captain presence window 900
 ```
+
+`link` takes a folder or a git remote. Given a remote (`https://`, `ssh://` or
+`user@host:owner/repository`), it clones the repository into the root allowed
+with `captain presence allow-root` (`--into <root>` when there are several),
+under the repository's own name, then links that folder. So a repository that
+is not checked out on this machine yet is offered in one command. The clone
+runs in your terminal, with your credentials, and only over https or ssh
+(`GIT_ALLOW_PROTOCOL=https:ssh`). A folder that already holds a clone of the
+same remote is linked without cloning again; one that holds anything else is
+refused.
 
 `enroll` prints a random one-time code. It expires after 300 seconds. Enter the
 code in a local dashboard. Registration binds the code, machine, user, origin,
