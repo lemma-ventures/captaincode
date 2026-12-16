@@ -4451,3 +4451,9 @@ design records before the dependent implementation.
 The work is done when developers can show that Captain chose appropriate intelligence,
 delivered acceptable changes within declared limits, recovered predictably and remained
 useful inside the environment they already prefer.
+
+## Conditional instructions
+
+| ID | Item | Owner | Status |
+|---|---|---|---|
+| WHEN1 | Bounded `/when` and `/then` instructions | Commands | implemented (16 December 2026), awaiting merge: fixed GitHub branch checks, one-shot actions, cancellation, request claims and Lean bounds. The full Go suite passed with isolated test inputs. Focused race tests, vet, build, formatting and Lean passed. No live GitHub or model qualification. |

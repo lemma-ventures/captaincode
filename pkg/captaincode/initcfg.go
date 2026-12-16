@@ -85,6 +85,7 @@ func initCommandEntry() map[string]any {
 
 func defaultCommands() map[string]any {
 	c := map[string]any{
+		"when":          map[string]any{"description": "wait for a GitHub branch, then run once: /when /tick 1000 github branch OWNER/REPO BRANCH /then /repeat 5 /frontier task", "template": "/when $ARGUMENTS"},
 		"quality":       map[string]any{"description": "the quality lane: the top legs by quality take turns, at high effort", "template": "/quality $ARGUMENTS"},
 		"best":          map[string]any{"description": "alias of /quality", "template": "/quality $ARGUMENTS"},
 		"speed":         map[string]any{"description": "route to the fastest capable leg", "template": "/speed $ARGUMENTS"},

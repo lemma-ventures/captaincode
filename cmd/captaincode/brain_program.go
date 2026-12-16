@@ -115,6 +115,9 @@ type progRun struct {
 // that quotes program syntax cannot recurse. A queued prompt is internal too,
 // but the user typed it while another turn streamed: it may start one.
 func (b *brain) handleProgram(ctx context.Context, w http.ResponseWriter, req oaiChatReq, raw string) bool {
+	if p, ok, err := captaincode.ParseWhen(raw); ok {
+		return b.handleWhen(ctx, w, req, raw, p, err, captaincode.ClaimWhen)
+	}
 	if req.outcome != nil || (req.internal && ctx.Value(queuedKey{}) == nil) || !workflowEnabled() {
 		return false
 	}
@@ -215,6 +218,8 @@ func (pr *progRun) run(ctx context.Context, p captaincode.Program) {
 
 func (pr *progRun) exec(ctx context.Context, p captaincode.Program, prior []progStep, pos string) progResult {
 	switch p.Kind {
+	case captaincode.ProgramWhen:
+		return pr.when(ctx, p, prior, pos, captaincode.CheckWhenGitHubBranch)
 	case captaincode.ProgramTurn:
 		return pr.turn(ctx, p, prior, pos)
 	case captaincode.ProgramChain:

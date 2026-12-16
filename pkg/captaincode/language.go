@@ -16,7 +16,7 @@ import (
 // LanguageVersion is the version of docs/LANGUAGE.md this parser implements.
 // A change that alters how an existing line is read bumps the major version;
 // a new word or form that leaves every existing line alone bumps the minor.
-const LanguageVersion = "3.3"
+const LanguageVersion = "3.5"
 
 // ownLineWords are the control words that take the rest of the line as
 // their argument: nothing after them is read as a command.
@@ -129,6 +129,8 @@ func readTurn(t string) Turn {
 func programTurn(p Program) Turn {
 	var out Turn
 	switch p.Kind {
+	case ProgramWhen:
+		out = Turn{Kind: "when", Text: p.When.String(), Steps: []Turn{programTurn(p.Steps[0])}}
 	case ProgramChain, ProgramAlt:
 		out.Kind = "chain"
 		if p.Kind == ProgramAlt {

@@ -1,6 +1,6 @@
 # The Captain command language
 
-Version **3.3** · normative · implementation: `pkg/captaincode/language.go`
+Version **3.5** · normative · implementation: `pkg/captaincode/language.go`
 
 Every line typed into a Captain session is a program in this language: a task, plus the words
 that say who runs it, how, how often, and in what order. This document defines the language.
@@ -72,7 +72,9 @@ The grammar alone is ambiguous; §4 resolves every ambiguity, and §5 gives the 
 readings are tried.
 
 ```ebnf
-line          = control-line | program | command ;
+line          = control-line | when | program | command ;
+when          = "/when" , { when-option } , "github branch" , repository , branch , "/then" , alt ;
+when-option   = "/tick" , integer | "/checks" , integer | "/timeout" , integer ;
 
 (* §6.7: a word that takes the rest of the line as its argument *)
 control-line  = "/" , control-word , rest-of-line ;
@@ -118,6 +120,12 @@ SEQ           = ">" | "->" ;
 SEQ-W         = ">" | "->" | "then" ;
 PAR           = "+" | "&" | "and" | newline ;
 ```
+
+A `/when` instruction is top-level only. Its full syntax, limits and trust rules are
+defined in [WHEN.md](WHEN.md). `/then` binds the complete action, including all of
+its fallbacks. `/tick` is an interval in milliseconds. These three words are
+reserved; `/then` and `/tick` cannot start a standalone turn. Options occur once
+and precede the condition. Modifiers belong inside the action after `/then`.
 
 ## 4. Disambiguation
 
@@ -391,6 +399,7 @@ says why and the version moves.
 
 | Version | Date | Change |
 |---|---|---|
+| 3.5 | 2026-12-16 | `/when` waits for a fixed GitHub branch check and runs the `/then` program once. `/tick` sets milliseconds between checks. Errors, cancellation and exhausted limits do not run the action. Existing valid commands retain their parse. |
 | 3.3 | 2026-11-15 | The outcome words `/accept`, `/reject`, `/correction` and `/regressed` are control lines that record a verdict on the session's last task. They never start a turn. Every line that parsed before reads the same; the words were refused as unknown words. |
 | 3.2 | 2026-11-10 | `/fable` is a modifier: Claude Fable 5.2 on the claude leg for the turn, after `/frontier` or `/claude-cli`, or alone as `/claude /fable`. Every line that parsed before reads the same; `/fable` was refused as an unknown word. |
 | 3.1 | 2026-11-02 | `/repeat edit:` and `/repeat add:` change a running loop's prompt from its next round on. Every line that parsed before reads the same: without the colon, `edit` and `add` still start a task. |

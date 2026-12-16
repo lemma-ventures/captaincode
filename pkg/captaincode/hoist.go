@@ -149,7 +149,7 @@ var slashControlWords = []string{
 	"quality", "q", "best", "speed", "fast", "save", "cheap", "oss", "open",
 	"deterministic", "det", "adi", "noslop", "fable", "frontier",
 	// control words (controlHeadRe and the workflow compiler)
-	"repeat", "parallel", "team", "wf", "workflow", "run", "wfrun", "openshell",
+	"when", "then", "tick", "repeat", "parallel", "team", "wf", "workflow", "run", "wfrun", "openshell",
 	// the brain's and the plugin's own commands
 	"btw", "interrupt", "rename", "captain", "help", "init", "euclid", "context", "private",
 	// outcome words (Q13): a verdict on the session's last task, never a task

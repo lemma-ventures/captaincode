@@ -103,6 +103,7 @@ How LangGraph, CrewAI, AutoGen and others map onto programs:
 
 | Word | What it does |
 |---|---|
+| `/when /tick 1000 github branch OWNER/REPO BRANCH /then /repeat 5 /frontier task` | Wait for the exact branch, then run the action once. Checks use `gh` and no model. `/tick` is milliseconds. See [limits and cancellation](WHEN.md). |
 | `/repeat N <task>` | Repeat until N rounds (no N = until stopped); rounds stream in that turn. `… until: <cmd>` also ends the loop when the command exits 0. A round does not start while a decision record for the repository is pending or running (up to 30 min); the watch ends if that record is queued behind it |
 | `/repeat status` · `show` · `watch` | Loops in this folder · what recent rounds did · follow a loop live |
 | `/repeat stop` (`finish`, `wrapup`) · `/repeat abort` | End after the current round · kill it now |

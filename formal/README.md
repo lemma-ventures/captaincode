@@ -95,3 +95,18 @@ This is finite conformance testing, not a proof of Go refinement.
 
 The model excludes HTTP, archive decoding, keys, runtime isolation, provider
 behavior, billing, and review correctness. See [the contract](../docs/REVIEW-RUNNER.md).
+
+## Conditional instructions
+
+`CommandSafety/When.lean` models `/when` as a bounded poll followed by at most
+one start of the saved action. `run_bounded` bounds checks and starts.
+`needs_match` requires a matched observation. `untyped_never_starts`,
+`cancelled_never_starts` and `failed_never_starts` cover refusal paths.
+`action_budget` composes the one-shot start with `runP_turns_le`.
+
+`waitWhen` in `pkg/captaincode/when.go` implements the poll.
+`handleWhen` and `progRun.when` in `cmd/captaincode/brain_when.go` handle
+admission and the saved action. Tests cover the Go boundaries.
+This is a hand-written model, not a proof of Go refinement. HTTP, GitHub CLI,
+credentials, persistent claims, crash durability and action correctness remain
+outside the proof. See [the contract](../docs/WHEN.md).

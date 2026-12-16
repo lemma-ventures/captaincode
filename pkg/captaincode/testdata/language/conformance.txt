@@ -264,3 +264,15 @@ compare /usr/bin/claude and /opt/homebrew/bin/claude
 
 /quality fix it gate: definitely-missing-gate-checker --all
 = (error "gate cannot run:")
+
+/when /tick 1000 github branch example/repo feature/x /then /repeat 5 /frontier implement it
+= (when "/when /tick 1000 /checks 100 /timeout 3600 github branch example/repo feature/x" (repeat 5 (frontier "implement it")))
+
+/then /frontier work
+= (error "/when: /then and /tick belong inside /when")
+
+/when /tick 0 github branch example/repo x /then /frontier work
+= (error "/when: /when requires")
+
+/when /frontier branch x exists /then /frontier work
+= (error "/when: use github branch OWNER/REPO BRANCH")

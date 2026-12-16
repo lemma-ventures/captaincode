@@ -40,6 +40,7 @@ const (
 type ProgramKind string
 
 const (
+	ProgramWhen  ProgramKind = "when"
 	ProgramTurn  ProgramKind = "turn"  // one typed turn
 	ProgramChain ProgramKind = "chain" // steps in order; a failed step fails the chain
 	ProgramAlt   ProgramKind = "alt"   // alternatives in order; the first success ends it (||)
@@ -59,6 +60,7 @@ const (
 // Program is a parsed program node.
 type Program struct {
 	Kind ProgramKind `json:"kind"`
+	When *WhenSpec   `json:"when,omitempty"`
 	// Turn: the text dispatched as one typed turn. A workflow turn keeps its
 	// own gate: in the text (the workflow executor owns it); a team, lane or
 	// auto turn has its gate in Gate, checked by the program runner.
@@ -93,6 +95,9 @@ var repeatControlWords = map[string]bool{
 // parse: report it, never run it as prose.
 func ParseProgram(s string) (p Program, ok bool, err error) {
 	s = strings.TrimSpace(s)
+	if p, ok, err := ParseWhen(s); ok {
+		return p, ok, err
+	}
 	if s == "" || !programHeadAt(s) {
 		return Program{}, false, nil
 	}
@@ -101,7 +106,7 @@ func ParseProgram(s string) (p Program, ok bool, err error) {
 	if err != nil {
 		// A gate that cannot run is reported even on a plain leg: run as
 		// prose, the turn would drop a check the user typed.
-		if attempt || errors.Is(err, ErrGateCommand) {
+		if attempt || errors.Is(err, ErrGateCommand) || errors.Is(err, errWhenSyntax) {
 			return Program{}, true, err
 		}
 		return Program{}, false, nil
@@ -494,6 +499,9 @@ func parseChain(s string, depth int, loopBody bool) (Program, error) {
 			}
 			steps = append(steps, Program{Kind: ProgramTurn, Turn: TurnAuto, Text: text, Gate: gate})
 		case headControl:
+			if name == "when" || name == "then" || name == "tick" {
+				return Program{}, fmt.Errorf("%w: /%s cannot be a step of a program", errWhenSyntax, name)
+			}
 			return Program{}, fmt.Errorf("/%s is a control word - it cannot be a step of a program", name)
 		case headDecision:
 			return Program{}, fmt.Errorf("/%s is a decision leg - it answers questions, not steps; name a worker leg", name)
@@ -714,6 +722,8 @@ func (p Program) MaxTurns(budget int) int {
 func (p Program) String() string {
 	var s string
 	switch p.Kind {
+	case ProgramWhen:
+		s = p.When.String() + " /then " + p.Steps[0].String()
 	case ProgramTurn:
 		s = p.Text
 		if p.Gate != "" {
@@ -755,6 +765,9 @@ func (p Program) Outline() string {
 
 func (p Program) outline(sb *strings.Builder, indent, label string) {
 	switch p.Kind {
+	case ProgramWhen:
+		fmt.Fprintf(sb, "%s%swait: %s\n", indent, label, p.When.String())
+		p.Steps[0].outline(sb, indent+"   ", "then: ")
 	case ProgramTurn:
 		line := strings.Join(strings.Fields(p.Text), " ")
 		if p.Gate != "" {

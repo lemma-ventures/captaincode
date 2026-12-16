@@ -37,6 +37,7 @@ const captainHelp = `### Captain Code - commands
 - programs chain whole turns: ` + "`/team research X > (/repeat 4 /codex build it gate: make test) > /claude review`" + ` · ` + "`/repeat N … until: <cmd>`" + ` stops when the command exits 0 · ` + "`A || B`" + ` runs B only if A failed · ` + "`/wf parse <program>`" + ` shows the plan and runs nothing
 
 **Run things in the background**
+- ` + "`/when /tick 1000 github branch OWNER/REPO BRANCH /then /repeat 5 /frontier task`" + ` - wait for an exact branch match, then run once; ticks are milliseconds; ` + "`/repeat abort`" + ` cancels
 - ` + "`/repeat N <task>`" + ` - repeat until N rounds (no N = until stopped); rounds stream in that turn
 - ` + "`/repeat show|status`" + ` · ` + "`/repeat stop`" + ` (current round finishes) · ` + "`/repeat abort`" + ` (kills it)
 - ` + "`/parallel <task>`" + ` - run a second task beside this chat · ` + "`/parallel show|status|stop`" + `

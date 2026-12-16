@@ -137,8 +137,11 @@ type repeatThread struct {
 	noteSeq int
 	// program is set when the thread runs a program (brain_program.go); final
 	// is the answer of its last turn, printed when the program ends.
-	program *captaincode.Program
-	final   string
+	program     *captaincode.Program
+	final       string
+	whenKey     string
+	whenWaiting bool
+	whenRunning bool
 	// awaitRecord says which decision record the loop waits for before its
 	// next round; "" when it does not wait (brain_recordfirst.go).
 	awaitRecord string
@@ -969,6 +972,9 @@ func (b *brain) repeatStop(dir, id string) string {
 			// 2026-08-31: a stop killed a 25-minute claude round mid-work and
 			// the thread ended 0/∞ done. `/repeat abort` is the hard version.
 			th.stopped = true
+			if th.whenWaiting && th.cancel != nil {
+				th.cancel()
+			}
 			stopped = append(stopped, fmt.Sprintf("%s (%d done)", k, th.done))
 		}
 	}
