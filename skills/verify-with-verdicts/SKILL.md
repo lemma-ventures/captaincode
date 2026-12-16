@@ -30,9 +30,11 @@ package scripts, CONTRIBUTING. Failing that, the manifest at the root:
 |---|---|
 | `go.mod` | `go test ./...` |
 | `package.json` | `npm test`, if the script is real (the `npm init` placeholder exits 1 without testing anything) |
-| `pyproject.toml`, `pytest.ini`, `setup.py` | `python -m pytest` |
+| `pyproject.toml`, `pytest.ini`, `setup.py` | `python -m pytest` (`python3` when the host has no `python`) |
 | `Cargo.toml` | `cargo test` |
 | `Makefile` with a `test` target | `make test` |
+
+A repository's `.captaincode/verify` comes first: its first line that is not blank or a `#` comment is the command, and `off` means captain runs no check.
 
 - Capture stdout and stderr together (`2>&1`). The failing assertion is often
   on stderr.

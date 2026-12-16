@@ -121,6 +121,8 @@ func detectedOpenShellVerify(dir string) []string {
 		return []string{"npm", "test"}
 	case strings.HasPrefix(command, "python -m pytest"):
 		return []string{"python", "-m", "pytest"}
+	case strings.HasPrefix(command, "python3 -m pytest"):
+		return []string{"python3", "-m", "pytest"}
 	case strings.HasPrefix(command, "cargo test"):
 		return []string{"cargo", "test"}
 	case strings.HasPrefix(command, "make test"):
