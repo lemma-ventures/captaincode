@@ -52,6 +52,32 @@ if [ "${1:-}" = "new" ]; then
     done
     echo "→ new sibling TUI in $wt (branch tui/$name) - land it through that branch"
   fi
+  # Galaxy signs a prompt for a linked folder label, and the brain hands it
+  # to the TUI of that folder. The sibling had no label of its own, so a
+  # prompt written for it went to the main checkout's TUI (13 Dec). When the
+  # main checkout is linked, link the sibling as <label>.<name>. `captain
+  # presence link` itself refuses anything but the owner's terminal, so a
+  # worker that runs this launcher links nothing.
+  if [ -t 0 ] && command -v captain >/dev/null 2>&1; then
+    main_phys="$(cd "$main_checkout" && pwd -P)"
+    wt_phys="$(cd "$wt" && pwd -P)"
+    links="$(captain presence list 2>/dev/null | awk -F'\t' '$1 == "folder" { print $2 "\t" $3 }')"
+    main_label="$(printf '%s\n' "$links" | awk -F'\t' -v d="$main_phys" -v b="$(basename "$main_phys")" \
+      '$2 == d { if ($1 == b) best = $1; else if (first == "") first = $1 } END { print (best != "" ? best : first) }')"
+    if [ -n "$main_label" ]; then
+      label="$main_label.$name"
+      linked_dir="$(printf '%s\n' "$links" | awk -F'\t' -v l="$label" '$1 == l { print $2 }')"
+      if [ "$linked_dir" = "$wt_phys" ]; then
+        :
+      elif [ -n "$linked_dir" ]; then
+        echo "  (Galaxy label $label already names $linked_dir - prompts for this TUI need another label: captain presence link <label> $wt_phys)"
+      elif captain presence link "$label" "$wt_phys"; then
+        echo "→ linked $label for Galaxy: signed prompts sent to it reach this TUI"
+      else
+        echo "  (could not link $label for Galaxy - run: captain presence link $label $wt_phys)"
+      fi
+    fi
+  fi
   self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
   cd "$wt"
   exec "$self" "$@"
