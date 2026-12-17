@@ -93,12 +93,23 @@ KEPT["anthropic-opus"] = dict(KEPT["anthropic"], model="claude-opus-5-5", ceilin
 # the "fireworks" list price (2.00/10.00) plus a quarter, as the catalog does.
 KEPT["kimi-pro-fireworks"] = dict(OPENROUTER, model="moonshotai/kimi-k3.1-pro", route="fireworks",
                                   served_by="Fireworks", context=1048576, ceiling=(2.5, 12.5), source="kept")
-# Request fields that would let the provider route to another model or reach
-# the network itself on the model's behalf.
-# Context management (compaction among it) runs extra billed iterations that
-# the reply's top-level usage does not count.
-ANTHROPIC_REFUSED = ("fallbacks", "mcp_servers", "container", "provider", "models", "route",
-                     "context_management", "compaction")
+# The only request fields a lane forwards. Any other may change the price
+# (fast mode is twice the standard one the reservation assumes), run extra
+# billed iterations, pick another model, or reach the network at the provider,
+# outside the sandbox's policy. A list of refused fields missed `speed`, and
+# would miss the next one. A worker that starts sending a new field is refused
+# until the field is added here.
+ANTHROPIC_FIELDS = frozenset((
+    "model", "max_tokens", "messages", "system", "stream", "stop_sequences", "metadata", "temperature", "top_p",
+    "top_k", "thinking", "output_config", "tools", "tool_choice", "cache_control"))
+# `provider` is replaced whole by the lane's own.
+OPENROUTER_FIELDS = frozenset((
+    "model", "max_tokens", "messages", "stream", "stream_options", "stop", "seed", "temperature", "top_p", "top_k",
+    "frequency_penalty", "presence_penalty", "reasoning", "reasoning_effort", "response_format", "tools",
+    "tool_choice", "parallel_tool_calls", "functions", "function_call", "usage", "user", "provider"))
+# Anthropic bills inference in the US at 1.1 times the list price, and a
+# workspace can make that its default for requests that do not say where.
+US_INFERENCE = 1.1
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 MODEL = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._:-]*")
@@ -390,8 +401,10 @@ def pin_request(body, name, capped=False):
     if capped and "ceiling" not in selected:
         raise ValueError("a strict cost cap needs a priced lane")
     if selected.get("api") == "anthropic":
-        if body.get("model") != selected["model"] or any(key in body for key in ANTHROPIC_REFUSED):
+        if body.get("model") != selected["model"]:
             raise ValueError("request does not name the pinned model")
+        if not set(body) <= ANTHROPIC_FIELDS:
+            raise ValueError("request has a field this lane does not forward")
         tools = body.get("tools", [])
         # Server tools (web fetch, code execution) run at the provider, outside
         # the sandbox's network policy. Only the worker's own tools pass.
@@ -403,8 +416,14 @@ def pin_request(body, name, capped=False):
             raise ValueError("invalid token limit")
         return dict(body, max_tokens=min(maximum, selected["output"]))
     if "route" in selected:
-        if body.get("model") != selected["model"] or any(key in body for key in ("models", "route")):
+        if body.get("model") != selected["model"]:
             raise ValueError("request does not name the pinned model")
+        if not set(body) <= OPENROUTER_FIELDS:
+            raise ValueError("request has a field this lane does not forward")
+        tools = body.get("tools", [])
+        # OpenRouter's server tools (web search) run outside the sandbox too.
+        if type(tools) is not list or any(type(tool) is not dict or tool.get("type") != "function" for tool in tools):
+            raise ValueError("only client tools are allowed")
         provider = {
             "only": [selected["route"]], "order": [selected["route"]], "allow_fallbacks": False,
             "data_collection": "deny", "zdr": True,
@@ -416,8 +435,6 @@ def pin_request(body, name, capped=False):
         maximum = body.get("max_tokens", selected["output"])
         if type(maximum) is not int or maximum < 1:
             raise ValueError("invalid token limit")
-        if "max_completion_tokens" in body:
-            raise ValueError("alternate token limit is not supported")
         body["max_tokens"] = min(maximum, selected["output"])
     return body
 
@@ -487,7 +504,8 @@ def reservation(body, max_tokens, name):
     prompt, completion = selected["ceiling"]
     # Any prompt token may be written to Anthropic's cache, its dearest input price.
     prompt = max(prompt, selected.get("cache", (0, 0))[1])
-    return ((len(body) + PROMPT_MARGIN) * prompt + max_tokens * completion) / 1_000_000
+    region = US_INFERENCE if selected.get("api") == "anthropic" else 1
+    return ((len(body) + PROMPT_MARGIN) * prompt + max_tokens * completion) * region / 1_000_000
 
 
 def canonical_calls(body):

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import attached
 import sandbox_worker
+from profiles import pin_request
 
 TOKEN = "mcp-test-token-" + "7" * 24
 # A stand-in for the openshell CLI. It logs each call, keeps uploads in a folder,
@@ -213,7 +214,7 @@ class SandboxWorkerTests(unittest.TestCase):
         self.assertEqual(attached.mcp_calls(report["usage"]["tool_calls"], ["list_items"]), 0)
 
     def openai_round_trip(self, list_delay=0, list_fails=False):
-        offered = []
+        offered, sent = [], []
 
         class Model(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -222,6 +223,7 @@ class SandboxWorkerTests(unittest.TestCase):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 offered.append(sorted(tool["function"]["name"] for tool in body.get("tools", [])))
+                sent.append(body)
                 done = any(m.get("role") == "tool" for m in body["messages"])
                 delta = ({"content": "Found item-one."} if done else {"tool_calls": [{
                     "index": 0, "id": "call_1", "type": "function",
@@ -238,12 +240,13 @@ class SandboxWorkerTests(unittest.TestCase):
                 self.wfile.write(b"data: [DONE]\n\n")
 
         report = self.round_trip(Model, "claude-bedrock", "OPENROUTER_API_KEY", list_delay=list_delay, list_fails=list_fails)
+        self.assert_shield_forwards(sent, "claude-bedrock")
         return [tools for tools in offered if tools], report
 
     @unittest.skipUnless(shutil.which("opencode"), "needs the opencode binary")
     def test_opencode_on_the_anthropic_lane_reads_shields_event_stream(self):
         from response import message_events
-        offered = []
+        offered, sent = [], []
 
         class Model(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -252,6 +255,7 @@ class SandboxWorkerTests(unittest.TestCase):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 offered.append(sorted(tool["name"] for tool in body.get("tools", [])))
+                sent.append(body)
                 done = any(isinstance(m["content"], list) and any(b.get("type") == "tool_result" for b in m["content"])
                            for m in body["messages"])
                 content = ([{"type": "text", "text": "Found item-one."}] if done else
@@ -267,10 +271,18 @@ class SandboxWorkerTests(unittest.TestCase):
 
         report = self.round_trip(Model, "anthropic-opus", "ANTHROPIC_API_KEY",
                                  ["--tools", "bash", "--mcp-tools", "list_items"])
+        self.assert_shield_forwards(sent, "anthropic-opus")
         # The run's list is all the model is offered (a title request offers none).
         self.assertEqual({tuple(tools) for tools in offered if tools}, {("bash", "captain-mcp_list_items")})
         self.assertEqual(report["usage"]["tool_calls"], {"captain-mcp_list_items": 1})
         self.assertEqual(report["model"], "claude-opus-5-5")
+
+    def assert_shield_forwards(self, sent, profile):
+        """Shield refuses a field it does not know. OpenCode's own requests
+        must pass, also after an update that adds one."""
+        self.assertTrue(sent)
+        for body in sent:
+            pin_request(body, profile, capped=True)
 
     def round_trip(self, Model, profile, key_env, extra=(), list_delay=0, list_fails=False):
         seen = []

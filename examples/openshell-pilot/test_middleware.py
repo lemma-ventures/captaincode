@@ -573,8 +573,8 @@ class ShieldTests(unittest.TestCase):
                 "output_tokens": 65, "service_tier": "standard", "inference_geo": "global"}
         reserved = self.opus_exchange("r-0", real)
         from profiles import PROMPT_MARGIN
-        self.assertAlmostEqual(reserved, ((self.forwarded_bytes + PROMPT_MARGIN) * 8.0 + 1024 * 20.0) / 1e6,
-                               msg="the worst case prices every prompt token as a cache write")
+        self.assertAlmostEqual(reserved, ((self.forwarded_bytes + PROMPT_MARGIN) * 8.0 + 1024 * 20.0) * 1.1 / 1e6,
+                               msg="the worst case prices every prompt token as a cache write, served in the US")
         bill = (4 * 4.0 + 65 * 20.0 + 6653 * 8.0) / 1_000_000
         row = self.rows()[-1]
         self.assertEqual((row["phase"], row["settled_usd"], row["usage"]["cost_source"]), ("response", bill, "list_price"))
@@ -620,6 +620,17 @@ class ShieldTests(unittest.TestCase):
                           output_tokens_details={"thinking_tokens": 65})
         self.opus_exchange("r-zero-tools", zero_tools)
         self.assertEqual(self.rows()[-1]["usage"]["cost_source"], "list_price")
+
+    def test_a_request_for_a_dearer_price_is_never_forwarded(self):
+        self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                "claude-opus-5-5", "anthropic-opus", 5)
+        for index, extra in enumerate([{"speed": "fast"}, {"inference_geo": "us"}, {"a_field_of_next_year": 1}]):
+            with self.subTest(extra=extra):
+                request = self.opus_request(f"r-{index}")
+                request.body = json.dumps(dict(json.loads(request.body), **extra)).encode()
+                self.assertEqual(self.service.EvaluateHttpRequest(request, self.context()).decision, 2)
+        self.assertEqual((self.service.committed, self.service.forwarded), (0.0, 0))
+        self.assertEqual(self.service.EvaluateHttpRequest(self.opus_request("r-9"), self.context()).decision, 1)
 
     def test_opus_bill_above_its_reservation_is_counted_whole_and_stops_the_lane(self):
         self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",

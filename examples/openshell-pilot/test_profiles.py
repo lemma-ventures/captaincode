@@ -256,6 +256,31 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 pin_request(dict(body, **overrides), "anthropic")
 
+    def test_only_known_request_fields_reach_a_priced_lane(self):
+        # A field Shield does not know may cost more than it reserved (fast
+        # mode is twice the price), or search the web outside the sandbox.
+        worker = {  # What OpenCode 1.19.3 sends, recorded with a stand-in model.
+            "anthropic": {"max_tokens": 16384, "messages": [], "model": "claude-sonnet-5-5", "stream": True, "system": [],
+                          "thinking": {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+                          "tool_choice": {"type": "auto"}, "tools": [{"name": "bash", "description": "Run", "input_schema": {},
+                                                                      "eager_input_streaming": True}]},
+            "kimi-pro-fireworks": {"max_tokens": 16384, "messages": [], "model": "moonshotai/kimi-k3.1-pro", "stream": True,
+                                   "stream_options": {"include_usage": True}, "tool_choice": "auto",
+                                   "tools": [{"type": "function", "function": {"name": "bash"}}]}}
+        worker["anthropic-opus"] = dict(worker["anthropic"], model="claude-opus-5-5")
+        refused = {"anthropic": [{"speed": "fast"}, {"speed": "standard"}, {"inference_geo": "us"}, {"service_tier": "auto"},
+                                 {"betas": ["x"]}, {"a_field_of_next_year": 1}],
+                   "kimi-pro-fireworks": [{"plugins": [{"id": "web"}]}, {"web_search_options": {}}, {"service_tier": "priority"},
+                                          {"tools": [{"type": "openrouter:web_search"}]}, {"tools": ["bash"]}, {"tools": {}},
+                                          {"max_completion_tokens": 5}, {"n": 5}, {"a_field_of_next_year": 1}]}
+        refused["anthropic-opus"] = refused["anthropic"]
+        for name, body in worker.items():
+            for capped in (False, True):
+                self.assertEqual(pin_request(body, name, capped)["tools"], body["tools"])
+                for extra in refused[name]:
+                    with self.subTest(lane=name, capped=capped, extra=extra), self.assertRaises(ValueError):
+                        pin_request(dict(body, **extra), name, capped)
+
     def test_opus_lane_takes_opus_and_refuses_every_other_model(self):
         lane = profile("anthropic-opus")
         self.assertEqual((lane["host"], profiles.endpoint(lane), lane["model"], lane["ceiling"]),

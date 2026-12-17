@@ -163,8 +163,11 @@ Each lane pins one upstream provider. Shield replaces caller-supplied routing
 with `only` and `order` set to the lane's provider (`cerebras`, `sambanova`,
 `together`, `deepinfra/bf16`, `crusoe/bf16` or `parasail/fp4`),
 `allow_fallbacks: false`, `data_collection: deny`, `zdr: true` and
-`temperature: 0`. Alternate model-routing fields are refused. A successful
-response must identify both the expected model and the lane's provider name,
+`temperature: 0`. A request with any field outside the lane's list in
+`profiles.py` is refused, and so is a tool the provider would run (web search):
+an unknown field may cost more than was reserved, or reach the network outside
+the sandbox. After an OpenCode update that sends a new field, add it to the list.
+A successful response must identify both the expected model and the lane's provider name,
 or Shield blocks its delivery. These are enforced routing requirements and
 provider-reported metadata, not independent proof of the provider's retention
 or determinism.
@@ -195,7 +198,7 @@ must be reported separately from the earlier NIM results above.
 
 ### Profiles from the registry, and qualification
 
-Beyond the kept profiles above (`nim`, the six gpt-oss lanes and the three Claude lanes),
+Beyond the kept profiles above (`nim`, the six gpt-oss lanes, the four Claude lanes and `kimi-pro-fireworks`),
 `catalog.json` lists one profile per registry model and OpenRouter
 zero-data-retention endpoint. `captain openshell profiles --pilot <dir>` rebuilds
 it from Captain's active registry and OpenRouter's public ZDR list
@@ -545,10 +548,10 @@ Shield enforces the same share. Shield holds it request by request:
   write at the one-hour rate. A reply keeps the whole reservation, and its audit
   row says why, unless it names the pinned model on the standard tier and its
   usage holds only known keys: valid counts, no paid server tools, no extra
-  iterations and cache writes that add up. Requests with `context_management` or
-  `compaction` are refused, since their extra iterations are billed outside the
-  reply's usage. On those lanes the reservation prices every prompt token as a
-  cache write. A bill above its reservation stops the Shield and fails the
+  iterations and cache writes that add up. Only the request fields listed in
+  `profiles.py` pass, so fast mode, a region or `context_management` cannot raise
+  the price. On those lanes the reservation prices every prompt token as a cache
+  write, at the 1.1 times a workspace that defaults to US inference pays. A bill above its reservation stops the Shield and fails the
   worker. A restarted Shield rebuilds its committed total from the fsync'd audit.
 
 Strict caps need an OpenRouter lane. They refuse `/team /openshell` and stages that
