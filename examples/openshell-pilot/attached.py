@@ -35,7 +35,6 @@ import sandbox_worker
 from profiles import endpoint, profile
 
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}")
-TOOL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 # OpenCode's own tools an attached worker is offered: bash works on what the
 # MCP tools return, read pages through it.
 WORKER_TOOLS = ("bash", "read")
@@ -44,6 +43,9 @@ WAIVER = "unqualified"
 # three minutes after it stops it (openShellWaitDelay), and the report must be
 # written before that.
 DELETE_SECONDS = 120
+# Kept back from the worker's share of the turn: sandbox_worker.py waits 30
+# seconds more than the worker's limit for the exec to end.
+WORKER_MARGIN = 40
 
 
 def config(environ):
@@ -61,8 +63,8 @@ def config(environ):
     if not sandbox_worker.NAME.fullmatch(provider):
         raise ValueError("CAPTAIN_OPENSHELL_PROVIDER must name the OpenShell provider holding the model key")
     tools = [tool for tool in environ.get("CAPTAIN_OPENSHELL_MCP_TOOLS", "").split(",") if tool]
-    if not tools or not all(TOOL.fullmatch(tool) for tool in tools) or len(tools) > 32:
-        raise ValueError("CAPTAIN_OPENSHELL_MCP_TOOLS must list the MCP tools the worker may call")
+    if not tools or not all(sandbox_worker.TOOL.fullmatch(tool) for tool in tools) or len(tools) > 32:
+        raise ValueError("CAPTAIN_OPENSHELL_MCP_TOOLS must list the MCP tools the worker may call (a-z, 0-9 and _ only)")
     policy_file = Path(environ.get("CAPTAIN_OPENSHELL_POLICY", ""))
     if not environ.get("CAPTAIN_OPENSHELL_POLICY") or not policy_file.is_file():
         raise ValueError("CAPTAIN_OPENSHELL_POLICY must name the sandbox policy file")
@@ -179,8 +181,8 @@ def answer(transcript):
             event = json.loads(line)
         except (ValueError, RecursionError):
             continue
-        part = event.get("part") if isinstance(event, dict) else None
-        if event.get("type") == "text" and isinstance(part, dict) and isinstance(part.get("text"), str):
+        part = event.get("part") if isinstance(event, dict) and event.get("type") == "text" else None
+        if isinstance(part, dict) and isinstance(part.get("text"), str):
             texts.append(part["text"].strip())
     return "\n\n".join(text for text in texts if text)
 
@@ -194,8 +196,11 @@ def last_error(transcript):
         except (ValueError, RecursionError):
             continue
         if isinstance(event, dict) and event.get("type") == "error":
-            data = (event.get("error") or {}).get("data") or {}
-            message = str(data.get("message") or (event.get("error") or {}).get("name"))[:200]
+            error = event.get("error")
+            data = error.get("data") if isinstance(error, dict) else None
+            named = (data.get("message") if isinstance(data, dict) else None) or (
+                error.get("name") if isinstance(error, dict) else error)
+            message = str(named or "unnamed error")[:200]
     return message
 
 
@@ -249,7 +254,21 @@ def run(args, environ, cli="openshell"):
         text = settings["policy_file"].read_bytes()
         (args.state / "policy.yaml").write_bytes(text)
         report["policy_sha256"] = hashlib.sha256(text).hexdigest()
-        sandbox = "cc-mcp-" + os.urandom(4).hex()
+        name = "cc-mcp-" + os.urandom(4).hex()
+        # Checked before the sandbox exists, so a refusal leaves nothing behind.
+        try:
+            worker = sandbox_worker.arguments([
+                "--sandbox", name, "--profile", settings["profile"], "--mcp-scheme", settings["mcp_scheme"],
+                "--mcp-host", settings["mcp_host"], "--mcp-port", str(settings["mcp_port"]), "--mcp-path", settings["mcp_path"],
+                # Bash and read, and the MCP tools the gateway's policy allows;
+                # every other tool is withheld from the model. With OpenCode's full
+                # tool set a worker spends many requests on a task subagent, grep
+                # and read.
+                "--tools", ",".join(WORKER_TOOLS), "--mcp-tools", ",".join(settings["tools"]),
+                "--prompt-file", str(args.prompt_file), "--out", str(args.state / "transcript.jsonl")])
+        except SystemExit:  # argparse has printed why, which Captain keeps in attached.log
+            raise ValueError("sandbox_worker.py refused its arguments; the reason is in the log") from None
+        sandbox = name
         # Named before it exists: a run killed outright still says which
         # sandbox to delete.
         report["sandbox"] = sandbox
@@ -267,16 +286,12 @@ def run(args, environ, cli="openshell"):
         report["policy_checked"] = True
         report["not_checked"] = ("the network policy is checked; filesystem_policy, landlock and process are applied "
                                  "as the policy file gives them, unchecked")
-        worker = sandbox_worker.arguments([
-            "--sandbox", sandbox, "--profile", settings["profile"], "--mcp-scheme", settings["mcp_scheme"],
-            "--mcp-host", settings["mcp_host"], "--mcp-port", str(settings["mcp_port"]), "--mcp-path", settings["mcp_path"],
-            # Bash and read, and the MCP tools the gateway's policy allows;
-            # every other tool is withheld from the model. With OpenCode's full
-            # tool set a worker spends many requests on a task subagent, grep
-            # and read.
-            "--tools", ",".join(WORKER_TOOLS), "--mcp-tools", ",".join(settings["tools"]),
-            "--prompt-file", str(args.prompt_file),
-            "--timeout", str(args.timeout), "--out", str(args.state / "transcript.jsonl")])
+        # What is left of the turn. Given the whole of it, the worker would still
+        # be running when Captain ends the turn, and its work would be lost.
+        worker.timeout = int(args.timeout - (time.monotonic() - start)) - WORKER_MARGIN
+        if worker.timeout < 1:
+            report["timed_out"] = True
+            raise RuntimeError("the turn reached its time limit before the worker started")
         token = read_token(settings["token_file"])
         # OpenCode holds the token in its environment and the worker has
         # bash, so the agent can read it. Revoke it after the run.
@@ -289,7 +304,10 @@ def run(args, environ, cli="openshell"):
             raise RuntimeError("the worker's output carries the MCP token in some encoding; answer and transcript withheld")
         (args.state / "answer.txt").write_text(answer(transcript.decode("utf-8", "replace")))
         report["verdict"] = "pass" if result["exit"] == 0 else "fail"
-        if result["exit"]:
+        if result["exit"] == 124:
+            report["timed_out"] = True
+            report["error"] = f"the worker reached its time limit of {worker.timeout} seconds"
+        elif result["exit"]:
             report["error"] = f"OpenCode exited {result['exit']}: {last_error(transcript) or 'no error event'}"
         elif not mcp_calls(result["usage"]["tool_calls"], settings["tools"]):
             # OpenCode drops an MCP server whose tools/list fails, or a connection it
@@ -297,8 +315,8 @@ def run(args, environ, cli="openshell"):
             report["verdict"] = "fail"
             report["error"] = ("no MCP tool was called, so the answer is not based on the data; "
                                "if the MCP server's tool list failed, OpenCode went on without it")
-    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, Stopped) as error:
-        report["error"] = str(error)
+    except Exception as error:  # whatever went wrong, the report says so
+        report["error"] = str(error) or type(error).__name__
     finally:
         # A second SIGTERM must not cut the deletion short.
         if signal.getsignal(signal.SIGTERM) is stopped:
@@ -375,7 +393,8 @@ def main(argv=None, environ=None, cli="openshell"):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--state", type=Path, required=True, help="an existing directory for the report and answer")
     parser.add_argument("--prompt-file", type=Path, required=True)
-    parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--timeout", type=int, default=1800,
+                        help="seconds for the turn, from creating the sandbox to the answer; deleting it comes on top")
     args = parser.parse_args(argv)
     if not args.state.is_dir() or not 0 < args.timeout <= 86400:
         parser.error("--state must be a directory and --timeout 1-86400 seconds")

@@ -195,6 +195,10 @@ class AttachedTests(unittest.TestCase):
             "no policy file": {"CAPTAIN_OPENSHELL_POLICY": ""},
             "a missing policy file": {"CAPTAIN_OPENSHELL_POLICY": str(self.root / "absent.yaml")},
             "a bad tool name": {"CAPTAIN_OPENSHELL_MCP_TOOLS": "get item"},
+            # sandbox_worker.py refuses these, so no sandbox may be made first.
+            "a tool name with a capital": {"CAPTAIN_OPENSHELL_MCP_TOOLS": "getItem"},
+            "a tool name with a hyphen": {"CAPTAIN_OPENSHELL_MCP_TOOLS": "get-item"},
+            "a tool name with a dot": {"CAPTAIN_OPENSHELL_MCP_TOOLS": "list.items"},
             "an unpinned image": {"CAPTAIN_OPENSHELL_IMAGE": "captain-worker:latest"},
             "no provider": {"CAPTAIN_OPENSHELL_PROVIDER": ""},
             "an unknown profile": {"CAPTAIN_OPENSHELL_PROFILE": "nope"},
@@ -345,6 +349,7 @@ class AttachedTests(unittest.TestCase):
     def test_failures_after_creation_still_delete_the_sandbox(self):
         for variable in ["FAKE_EXEC_EXIT", "FAKE_CREATE_EXIT"]:
             with self.subTest(failure=variable):
+                (self.state / "transcript.jsonl").unlink(missing_ok=True)
                 os.environ[variable] = "1"
                 status, report = self.main()
                 os.environ.pop(variable)
@@ -402,6 +407,44 @@ class AttachedTests(unittest.TestCase):
         with unittest.mock.patch.object(attached, "time", clock):
             self.assertEqual(attached.delete(hanging, "cc-mcp-1"), "delete not confirmed")
         self.assertLessEqual(now[0], attached.DELETE_SECONDS + 2)
+
+    def test_lines_that_are_not_events_are_skipped(self):
+        event = json.dumps({"type": "text", "part": {"text": "Found."}})
+        lines = "\n".join(["[]", "1", "null", '"text"', '{"type": "text", "part": []}', event, "not json"])
+        self.assertEqual(attached.answer(lines), "Found.")
+        self.assertEqual(attached.last_error('[]\n{"type": "error", "error": "refused"}'), "refused")
+        self.assertEqual(attached.last_error('{"type": "error", "error": {"name": "APIError", "data": "x"}}'), "APIError")
+        self.assertEqual(attached.last_error('{"type": "error"}'), "unnamed error")
+
+    def test_arguments_the_worker_refuses_create_no_sandbox_and_are_reported(self):
+        (self.state / "transcript.jsonl").write_text("from an earlier run")
+        status, report = self.main()
+        self.assertEqual((status, report["verdict"]), (1, "fail"))
+        self.assertIn("sandbox_worker.py refused", report["error"])
+        self.assertEqual(self.calls(), [])
+
+    def test_the_worker_stops_before_the_turn_does_and_the_report_says_why(self):
+        # Captain stops the whole turn at --timeout. A worker given the same
+        # limit, after the sandbox took its time, could never reach its own.
+        os.environ["FAKE_EXEC_EXIT"] = "124"
+        status, report = self.main()
+        self.assertEqual((status, report["cleanup"], report["timed_out"]), (1, "deleted", True))
+        self.assertIn("time limit", report["error"])
+        self.assertTrue((self.state / "answer.txt").exists(), "what the worker had written is kept")
+        exec_ = next(c["argv"] for c in self.calls() if c["argv"][:2] == ["sandbox", "exec"])
+        limit = int(exec_[exec_.index("--timeout") + 1])
+        self.assertLessEqual(limit + 30, 1800)  # sandbox_worker.py waits 30 seconds more for the exec
+        self.assertGreater(limit, 1700)
+        os.environ["FAKE_EXEC_EXIT"] = "0"
+        (self.state / "transcript.jsonl").unlink()
+        self.assertNotIn("timed_out", self.main()[1])
+
+    def test_no_worker_starts_when_the_turn_has_no_time_left(self):
+        status = attached.main(["--state", str(self.state), "--prompt-file", str(self.prompt), "--timeout", "20"],
+                               environ=self.env, cli=str(self.cli))
+        report = json.loads((self.state / "attached.json").read_text())
+        self.assertEqual((status, report["cleanup"], report["timed_out"]), (1, "deleted", True))
+        self.assertFalse(any(c["argv"][:2] == ["sandbox", "exec"] for c in self.calls()))
 
     def test_the_report_names_the_revision_of_the_scripts_that_ran(self):
         def git(*args):

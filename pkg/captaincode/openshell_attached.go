@@ -38,6 +38,7 @@ type openShellAttachedReport struct {
 	MCPURL    string  `json:"mcp_url"`
 	Waiver    string  `json:"waiver"`
 	Seconds   float64 `json:"seconds"`
+	TimedOut  bool    `json:"timed_out"`
 	Checked   bool    `json:"policy_checked"`
 	TokenRead bool    `json:"token_readable_by_agent"`
 	Shield    *struct {
@@ -140,8 +141,10 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 	res.Text = strings.TrimSpace(res.Text + "\n\n" + attachedSummary(report, state))
 	var ended error
 	switch {
-	case stopped.Load() || ctx.Err() != nil:
+	case stopped.Load() || errors.Is(ctx.Err(), context.Canceled):
 		ended = ErrInterrupted
+	case report.TimedOut || ctx.Err() != nil:
+		ended = fmt.Errorf("openshell: attached run reached its time limit: %w\n%s", context.DeadlineExceeded, attachedSummary(report, state))
 	case report.Verdict != "pass":
 		ended = fmt.Errorf("openshell: attached run failed: %s\n%s", report.Error, attachedSummary(report, state))
 	}

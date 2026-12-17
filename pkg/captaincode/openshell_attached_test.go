@@ -92,7 +92,7 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 	}
 }
 
-// A stopped turn whose sandbox is still there must say so: the
+// A stopped or timed-out turn whose sandbox is still there must say so: the
 // worker in it can read the MCP token.
 func TestAttachedOpenShellEndingsSayWhatEndedThemAndWhatIsLeft(t *testing.T) {
 	const script = `import json, signal, sys, time
@@ -101,26 +101,40 @@ args = sys.argv[1:]
 state = Path(args[args.index("--state") + 1])
 def stop(*_):
     (state / "attached.json").write_text(json.dumps({"verdict": "fail", "error": "stopped by SIGTERM",
-        "cleanup": "CLEANUP", "sandbox": "cc-mcp-2"}))
+        "cleanup": "CLEANUP", "sandbox": "cc-mcp-2", "timed_out": TIMED}))
     sys.exit(1)
 signal.signal(signal.SIGTERM, stop)
 (state / "started").write_text("")
+if TIMED:
+    stop()
 time.sleep(60)
 `
 	for _, tc := range []struct {
 		name, cleanup string
+		cancel, timed bool
 		want          error
 	}{
-		{"stopped, deleted", "deleted", ErrInterrupted},
-		{"stopped, not deleted", "delete not confirmed", ErrInterrupted},
+		{"stopped, deleted", "deleted", true, false, ErrInterrupted},
+		{"stopped, not deleted", "delete not confirmed", true, false, ErrInterrupted},
+		{"turn limit, deleted", "deleted", false, false, context.DeadlineExceeded},
+		{"turn limit, not deleted", "delete not confirmed", false, false, context.DeadlineExceeded},
+		{"worker limit, deleted", "deleted", false, true, context.DeadlineExceeded},
+		{"worker limit, not deleted", "delete not confirmed", false, true, context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := attachedEnv(t, "kimi-pro-fireworks")
-			body := strings.Replace(script, "CLEANUP", tc.cleanup, 1)
+			timed := "False"
+			if tc.timed {
+				timed = "True"
+			}
+			body := strings.NewReplacer("CLEANUP", tc.cleanup, "TIMED", timed).Replace(script)
 			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("CAPTAIN_OPENSHELL_PILOT"), "attached.py"), []byte(body), 0o600))
+			if !tc.cancel && !tc.timed {
+				t.Setenv("CAPTAIN_WORKER_TIMEOUT", "3s")
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			{
+			if tc.cancel {
 				go func() {
 					for ctx.Err() == nil {
 						if found, _ := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "started")); len(found) == 1 {
