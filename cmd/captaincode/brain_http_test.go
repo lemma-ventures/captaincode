@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -212,4 +214,57 @@ func TestAnOrdinaryReplyCanStillBeFlushed(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/stats", nil))
 	assert.True(t, rec.Flushed)
+}
+
+// "The brain is not running" sent the operator to restart a healthy brain and
+// to run the command again. Only a refused connection says that.
+func TestABrainThatStopsAnsweringIsNotReportedAsDown(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	gone := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	_, err = http.Get("http://" + gone)
+	require.Error(t, err)
+	assert.Contains(t, brainCallError(err).Error(), "the brain is not running")
+
+	cut := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer cut.Close()
+	_, err = http.Get(cut.URL)
+	require.Error(t, err)
+	msg := brainCallError(err).Error()
+	assert.NotContains(t, msg, "not running")
+	assert.Contains(t, msg, "may have finished", "the operator must look before running it again")
+
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer slow.Close()
+	_, err = (&http.Client{Timeout: 50 * time.Millisecond}).Get(slow.URL)
+	require.Error(t, err)
+	assert.NotContains(t, brainCallError(err).Error(), "not running")
+	assert.Contains(t, brainCallError(err).Error(), "may have finished")
+
+	// Never connected, so no work was started.
+	nowhere := &http.Client{Transport: &http.Transport{DialContext: (&net.Dialer{Resolver: &net.Resolver{
+		PreferGo: true,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("no name server")
+		},
+	}}).DialContext}}
+	_, err = nowhere.Get("http://brain.invalid/")
+	require.Error(t, err)
+	msg = brainCallError(err).Error()
+	assert.Contains(t, msg, "could not reach the brain")
+	assert.NotContains(t, msg, "finished")
+
+	// The client's own timeout can end the call while it still connects, and
+	// its error does not say which: the message must not claim either.
+	stuck := &http.Client{Timeout: 50 * time.Millisecond, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond)
+			return nil, ctx.Err()
+		},
+	}}
+	_, err = stuck.Get("http://127.0.0.1:1/")
+	require.Error(t, err)
+	assert.Contains(t, brainCallError(err).Error(), "if the brain took the request")
 }
