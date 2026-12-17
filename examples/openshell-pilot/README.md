@@ -539,9 +539,11 @@ Shield enforces the same share. Shield holds it request by request:
   more is refused before it generates.
 - A request that does not fit the rest of the share is refused with
   `shield_budget_exhausted` and never reaches the provider.
-- A priced response settles at the provider's bill; anything else keeps the whole
-  reservation. A bill above its reservation stops the Shield and fails the
-  worker. A restarted Shield rebuilds its committed total from the fsync'd audit.
+- A priced response settles at the provider's bill. A request the provider turns
+  away with HTTP 429 and an error alone settles at zero, and its audit row says
+  `rate_limited`. Anything else keeps the whole reservation. A bill above its
+  reservation stops the Shield and fails the worker. A restarted Shield rebuilds
+  its committed total from the fsync'd audit.
 
 Strict caps need an OpenRouter lane. They refuse `/team /openshell` and stages that
 could need an unpriced conflict ruling, give verification sandboxes a zero share,

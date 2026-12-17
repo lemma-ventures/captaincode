@@ -795,13 +795,17 @@ provider that raised its price is refused before it generates. A request whose w
 of the share is refused with `shield_budget_exhausted` and never reaches the
 provider.
 
-A priced response replaces its reservation with the provider's bill. An unpriced,
-failed or missing response keeps the whole reservation, so the committed total
-never understates. A bill above its reservation would mean the bound failed:
-Shield then refuses every later request, and Captain fails the worker. A Shield
-restarted for the same worker rebuilds the committed total from its fsync'd audit.
-Captain also fails a worker whose report lacks the budget, names another limit or
-shows more committed than its share.
+A priced response replaces its reservation with the provider's bill. A request the
+provider turns away with HTTP 429 and an error alone gives its reservation back.
+OpenRouter [does not charge](https://openrouter.ai/docs/guides/features/zero-completion-insurance)
+for the model's tokens in a reply that has an error and no output. It can still
+charge for a web search or file parsing that ran first, and Shield does not count
+that. Any other unpriced, failed or missing response keeps the whole reservation.
+A bill above its reservation would mean the bound failed: Shield then refuses
+every later request, and Captain fails the worker. A Shield restarted for the same
+worker rebuilds the committed total from its fsync'd audit. Captain also fails a
+worker whose report lacks the budget, names another limit or shows more committed
+than its share.
 
 Strict caps need a priced lane: an OpenRouter lane (`cerebras`, `sambanova`,
 `together`, `deepinfra`, `crusoe` or `parasail`) or a priced profile from the

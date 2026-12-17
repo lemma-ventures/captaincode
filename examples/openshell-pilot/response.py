@@ -40,6 +40,26 @@ def response_usage(body):
     return found or None
 
 
+# All that the documented 429 bodies hold: `error`, with `user_id` from OpenRouter's
+# API description, or `type` and `request_id` in Anthropic's form. Any other key
+# may be a price or part of a reply.
+RATE_LIMIT_KEYS = {"error", "user_id", "type", "request_id"}
+
+
+def rate_limited(status, body):
+    """Whether the provider turned a request away before running it: HTTP 429
+    and an error alone. The status is sent before any output, so a limit met
+    while the model answers arrives in a 200 reply, whose price is unknown."""
+    if status != 429:
+        return False
+    try:
+        value = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    error = value.get("error") if isinstance(value, dict) else None
+    return isinstance(error, dict) and bool(error) and value.keys() <= RATE_LIMIT_KEYS
+
+
 def committed_spend(rows):
     """USD a strict-capped Shield has committed, from its audit rows: each
     forwarded request's bill once a response settled it, else its whole

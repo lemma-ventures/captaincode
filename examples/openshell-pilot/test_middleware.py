@@ -458,6 +458,69 @@ class ShieldTests(unittest.TestCase):
         self.assertEqual(m.Shield(service.binary, self.signer.public_key(), service.audit, service.model,
                                   "cerebras", 0.005).committed, service.committed)
 
+    def error_reply(self, request, status, value):
+        head = m.pb.HttpResponseEvent(preflight=m.pb.HttpResponsePreflight(
+            context=request.context, target=request.target, status_code=status,
+            max_payload_bytes=m.LIMIT, permitted_body_modes=[2],
+            headers=[m.pb.HttpHeader(name="content-type", value="application/json")]))
+        return list(self.service.Evaluate(iter([head, self.response_body(json.dumps(value).encode())]), self.context()))
+
+    def test_a_rate_limited_request_gives_its_reservation_back(self):
+        # A burst of 429s used up most of a run's cap at full price, and the
+        # provider had answered none of them.
+        service = self.capped(0.005)
+        limit = {"error": {"code": 429, "message": "Rate limit exceeded", "metadata": {"provider_name": "Cerebras"}}, "user_id": "user_1"}
+        for index in range(5):  # One reservation fits the cap, so each must be given back.
+            request = self.lane_request(f"r-{index}")
+            self.assertEqual(service.EvaluateHttpRequest(request, self.context()).decision, 1)
+            self.assertGreater(service.committed, 0.0025)
+            results = self.error_reply(request, 429, limit)
+            self.assertEqual(json.loads(results[1].body_result.transform.data), limit)
+            row = self.rows()[-1]
+            self.assertEqual((row["phase"], row["settled_usd"], row["rate_limited"]), ("response", 0.0, True))
+            self.assertAlmostEqual(service.committed, 0)
+        self.assertFalse(service.breached)
+        restarted = m.Shield(service.binary, self.signer.public_key(), service.audit, service.model, "cerebras", 0.005)
+        self.assertEqual((restarted.committed, restarted.breached), (0.0, False))
+
+    def test_the_documented_rate_limit_bodies_are_recognised(self):
+        from response import rate_limited
+        for body in ({"error": {"code": 429, "message": "Rate limit exceeded"}},
+                     {"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limit exceeded"}, "request_id": "r-1"}):
+            self.assertTrue(rate_limited(429, json.dumps(body).encode()), body)
+
+    def test_every_other_failure_keeps_its_reservation(self):
+        error = {"code": 429, "message": "Rate limit exceeded"}
+        # The model may have run before each of these, so its price is unknown.
+        for name, status, value in [
+                ("server error", 500, {"error": dict(error, code=500)}), ("overloaded", 503, {"error": error}),
+                ("bad request", 400, {"error": error}), ("429 inside a reply", 200, {"error": error}),
+                ("with usage", 429, {"error": error, "usage": {"prompt_tokens": 50}}),
+                ("with unreadable usage", 429, {"error": error, "usage": "some"}),
+                ("with part of a reply", 429, {"error": error, "choices": []}),
+                ("with Anthropic content", 429, {"error": error, "content": []}),
+                ("with a cost", 429, {"error": error, "cost": 0.4}),
+                ("with other output", 429, {"error": error, "output": [{"text": "part"}]}),
+                ("with a delta", 429, {"error": error, "delta": {"content": "hi"}}),
+                ("with metadata", 429, {"error": error, "openrouter_metadata": {"attempt": 2}}),
+                ("empty error", 429, {"error": {}}), ("no error", 429, {}), ("error is text", 429, {"error": "limit"}), ("not an object", 429, [])]:
+            with self.subTest(name):
+                (self.path / "audit.jsonl").unlink(missing_ok=True)
+                service = self.capped(0.5)
+                request = self.lane_request("r-1")
+                self.assertEqual(service.EvaluateHttpRequest(request, self.context()).decision, 1)
+                reserved = self.rows()[-1]["reserved_usd"]
+                self.error_reply(request, status, value)
+                self.assertAlmostEqual(service.committed, reserved)
+                self.assertNotIn("rate_limited", self.rows()[-1])
+        # A bill is a bill, whatever the status.
+        (self.path / "audit.jsonl").unlink(missing_ok=True)
+        service = self.capped(0.5)
+        request = self.lane_request("r-1")
+        service.EvaluateHttpRequest(request, self.context())
+        self.error_reply(request, 429, {"error": error, "usage": {"cost": 0.0001}})
+        self.assertAlmostEqual(service.committed, 0.0001)
+
     def test_strict_cap_counts_bills_of_refused_deliveries_and_stops_after_a_breach(self):
         service = self.capped(0.5)
         wrong = self.lane_request("wrong")

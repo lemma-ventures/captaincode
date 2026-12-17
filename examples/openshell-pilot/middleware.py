@@ -21,7 +21,7 @@ from profiles import (
     reservation,
     response_provider,
 )
-from response import committed_spend, encode, response_usage, restore_response
+from response import committed_spend, encode, rate_limited, response_usage, restore_response
 
 LIMIT = 4 * 1024 * 1024
 AUDIENCE = "urn:openshell:extension:middleware:captain-shield"
@@ -56,14 +56,18 @@ class Shield(rpc.SupervisorMiddlewareServicer):
             rows = [json.loads(line) for line in audit.read_text().splitlines()] if audit.exists() else []
             self.committed, self.breached = committed_spend(rows)
 
-    def settle(self, charge, usage):
-        """Replace a reservation with the provider's bill. A reply without a
-        price keeps the whole reservation; a bill above it means the bound
-        failed, and every later request is refused."""
+    def settle(self, charge, usage, turned_away=False):
+        """Replace a reservation with the provider's bill. A request turned away
+        by a rate limit costs nothing; any other reply without a price keeps
+        the whole reservation. A bill above it means the bound failed, and
+        every later request is refused."""
         if charge is None:
             return {}
         token, reserved = charge
         cost = usage.get("cost") if usage else None
+        if turned_away:
+            self.committed -= reserved
+            return {"reservation": token, "settled_usd": 0.0, "rate_limited": True}
         if cost is None:
             return {"reservation": token, "settled_usd": reserved}
         self.committed += cost - reserved
@@ -253,7 +257,7 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                     # The bill is real even when delivery is refused below.
                     usage = response_usage(unit.data)
                     with self.lock:
-                        settled = self.settle(pending[4], usage)
+                        settled = self.settle(pending[4], usage, rate_limited(preflight.status_code, unit.data))
                     observed_provider = response_provider(unit.data, self.inference, preflight.status_code)
                     with self.lock:
                         stage = "restore"
