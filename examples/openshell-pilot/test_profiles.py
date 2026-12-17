@@ -101,13 +101,16 @@ class ProfileTests(unittest.TestCase):
         self.assertIsNone(response_provider(b'{"error":{}}', "cerebras", 503))
 
     def test_each_lane_pins_one_provider_behind_the_same_openshell_endpoint(self):
-        lanes = {name: profile(name) for name in profiles.KEPT if name != "nim"}
+        lanes = {name: profile(name) for name in profiles.KEPT if name not in ("nim", "anthropic", "anthropic-opus")}
         self.assertEqual({lane["route"] for lane in lanes.values()},
-                         {"cerebras", "sambanova", "together", "deepinfra/bf16", "crusoe/bf16", "parasail/fp4"})
+                         {"cerebras", "sambanova", "together", "deepinfra/bf16", "crusoe/bf16", "parasail/fp4",
+                          "amazon-bedrock", "google-vertex/global", "fireworks"})
         for name, lane in lanes.items():
             with self.subTest(lane=name):
+                model = ("anthropic/claude-sonnet-5.5" if name.startswith("claude-") else
+                         "moonshotai/kimi-k3.1-pro" if name == "kimi-pro-fireworks" else "openai/gpt-oss-120b")
                 self.assertEqual([lane[key] for key in ("model", "host", "key_env", "file", "type")],
-                                 ["openai/gpt-oss-120b", "openrouter.ai", "OPENROUTER_API_KEY",
+                                 [model, "openrouter.ai", "OPENROUTER_API_KEY",
                                   "openrouter.yaml", "captain-openrouter-pilot"])
                 pinned = pin_request({"model": lane["model"], "provider": {"only": ["cerebras", "groq"]}}, name)
                 self.assertEqual(pinned["provider"], {"only": [lane["route"]], "order": [lane["route"]],
@@ -236,9 +239,83 @@ class CatalogTests(unittest.TestCase):
         path.write_text(json.dumps({"schema": schema, "profiles": profiles_}))
         return path
 
+    def test_anthropic_lane_pins_the_model_and_refuses_other_routes(self):
+        lane = profile("anthropic")
+        self.assertEqual((lane["host"], profiles.endpoint(lane), lane["model"]),
+                         ("api.anthropic.com", "/v1/messages", "claude-sonnet-5-5"))
+        body = {"model": "claude-sonnet-5-5", "max_tokens": 64000, "stream": True,
+                "tools": [{"name": "list_items", "input_schema": {"type": "object"}}],
+                "messages": [{"role": "user", "content": "hi"}]}
+        pinned = pin_request(body, "anthropic")
+        self.assertEqual(pinned["max_tokens"], lane["output"])
+        self.assertNotIn("temperature", pinned)
+        refused = [{"model": "claude-opus-5-5"}, {"fallbacks": "default"},
+                   {"mcp_servers": [{"type": "url", "url": "https://example.com"}]}, {"container": "c"},
+                   {"tools": [{"type": "web_fetch_20260318", "name": "web_fetch"}]}, {"max_tokens": 0}]
+        for overrides in refused:
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                pin_request(dict(body, **overrides), "anthropic")
+
+    def test_opus_lane_takes_opus_and_refuses_every_other_model(self):
+        lane = profile("anthropic-opus")
+        self.assertEqual((lane["host"], profiles.endpoint(lane), lane["model"], lane["ceiling"]),
+                         ("api.anthropic.com", "/v1/messages", "claude-opus-5-5", (4.0, 20.0)))
+        body = {"model": "claude-opus-5-5", "max_tokens": 64000, "thinking": {"type": "adaptive"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        self.assertEqual(pin_request(body, "anthropic-opus")["max_tokens"], lane["output"])
+        for model in ["claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-opus-5-5-20260401", None]:
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                pin_request(dict(body, model=model), "anthropic-opus")
+        with self.assertRaises(ValueError):
+            pin_request(dict(body, fallbacks=[{"model": "claude-opus-4-8"}]), "anthropic-opus")
+        good = {"type": "message", "model": "claude-opus-5-5"}
+        self.assertEqual(response_provider(json.dumps(good), "anthropic-opus", 200), "Anthropic")
+        with self.assertRaises(ValueError):
+            response_provider(json.dumps(dict(good, model="claude-sonnet-5-5")), "anthropic-opus", 200)
+
+    def test_kimi_pro_lane_pins_fireworks_with_zdr_and_no_fallbacks(self):
+        lane = profile("kimi-pro-fireworks")
+        self.assertEqual((lane["host"], profiles.endpoint(lane), lane["key_env"], lane["model"], lane["route"],
+                          lane["served_by"], lane["ceiling"]),
+                         ("openrouter.ai", "/api/v1/chat/completions", "OPENROUTER_API_KEY", "moonshotai/kimi-k3.1-pro",
+                          "fireworks", "Fireworks", (2.5, 12.5)))
+        pinned_block = {"only": ["fireworks"], "order": ["fireworks"], "allow_fallbacks": False,
+                        "data_collection": "deny", "zdr": True}
+        body = {"model": "moonshotai/kimi-k3.1-pro", "max_tokens": 64000, "messages": [{"role": "user", "content": "hi"}]}
+        self.assertEqual(pin_request(body, "kimi-pro-fireworks")["provider"], pinned_block)
+        self.assertEqual(pin_request(body, "kimi-pro-fireworks", capped=True)["provider"],
+                         dict(pinned_block, max_price={"prompt": 2.5, "completion": 12.5, "request": 0}))
+        # A caller's own routing never reaches OpenRouter: the pinned block replaces it whole.
+        for asked in [{"only": ["together"]}, {"allow_fallbacks": True}, {"zdr": False},
+                      {"data_collection": "allow"}, {"order": ["fireworks", "deepinfra"]}, "fireworks", None]:
+            with self.subTest(provider=asked):
+                self.assertEqual(pin_request(dict(body, provider=asked), "kimi-pro-fireworks")["provider"], pinned_block)
+        for model in ["moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro-20261023", "moonshotai/kimi-k3.1-pro:free",
+                      "MoonshotAI/kimi-k3.1-pro", "", None]:
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                pin_request(dict(body, model=model), "kimi-pro-fireworks")
+        for extra in [{"models": ["moonshotai/kimi-k3"]}, {"route": "fallback"}]:
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                pin_request(dict(body, **extra), "kimi-pro-fireworks")
+        # The response must name the model and Fireworks, or Shield fails closed.
+        good = {"model": "moonshotai/kimi-k3.1-pro", "provider": "Fireworks"}
+        self.assertEqual(response_provider(json.dumps(good), "kimi-pro-fireworks", 200), "Fireworks")
+        for bad in [dict(good, provider="Together"), dict(good, provider="fireworks"), dict(good, model="moonshotai/kimi-k3"),
+                    {"model": "moonshotai/kimi-k3.1-pro"}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                response_provider(json.dumps(bad), "kimi-pro-fireworks", 200)
+
+    def test_anthropic_response_must_name_the_model(self):
+        good = {"type": "message", "model": "claude-sonnet-5-5"}
+        self.assertEqual(response_provider(json.dumps(good), "anthropic", 200), "Anthropic")
+        for bad in [dict(good, model="claude-sonnet-5"), dict(good, type="error")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                response_provider(json.dumps(bad), "anthropic", 200)
+        self.assertIsNone(response_provider(b'{"type":"error"}', "anthropic", 529))
+
     def test_kept_profiles_stay(self):
         self.assertEqual(profiles.KEPT["nim"]["model"], "z-ai/glm-5.3-flash")
-        self.assertEqual(set(LANES) | {"nim"}, set(profiles.KEPT))
+        self.assertEqual(set(LANES) | {"nim", "claude-bedrock", "claude-vertex", "anthropic", "anthropic-opus", "kimi-pro-fireworks"}, set(profiles.KEPT))
         for name in profiles.KEPT:
             self.assertEqual(PROFILES[name], profiles.KEPT[name])
             self.assertEqual(PROFILES[name]["source"], "kept")
