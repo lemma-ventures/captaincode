@@ -632,6 +632,17 @@ class ShieldTests(unittest.TestCase):
         self.assertEqual((self.service.committed, self.service.forwarded), (0.0, 0))
         self.assertEqual(self.service.EvaluateHttpRequest(self.opus_request("r-9"), self.context()).decision, 1)
 
+    def test_only_a_shield_with_a_limit_needs_a_readable_audit(self):
+        # A crash can leave half a line. Without a limit nothing is counted
+        # from the audit, so it must not stop Shield; with one, the spend
+        # already made is unknown and it must.
+        audit = self.path / "broken.jsonl"
+        audit.write_text('{"at": 1}\n{"at": 2, "pha')
+        m.Shield(self.service.binary, self.signer.public_key(), audit, "claude-opus-5-5", "anthropic-opus")
+        for limit in ({"max_cost_usd": 5}, {"max_requests": 5}):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                m.Shield(self.service.binary, self.signer.public_key(), audit, "claude-opus-5-5", "anthropic-opus", **limit)
+
     def test_opus_bill_above_its_reservation_is_counted_whole_and_stops_the_lane(self):
         self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
                                 "claude-opus-5-5", "anthropic-opus", 5)

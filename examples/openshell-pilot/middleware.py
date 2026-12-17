@@ -53,7 +53,10 @@ class Shield(rpc.SupervisorMiddlewareServicer):
         # from its audit, so a restart never grants spend twice.
         self.limit = None
         self.committed, self.breached = 0.0, False
-        rows = [json.loads(line) for line in audit.read_text().splitlines()] if audit.exists() else []
+        # Without a limit nothing is counted, so a line a crash cut short must
+        # not stop Shield. With one it must: the spend so far is unknown.
+        counted = max_cost_usd is not None or max_requests is not None
+        rows = [json.loads(line) for line in audit.read_text().splitlines()] if counted and audit.exists() else []
         # The run's request budget, counted from the audit's forwarded
         # requests, so a restarted Shield never grants a request twice.
         if max_requests is not None and (type(max_requests) is not int or not 0 < max_requests <= 10000):
