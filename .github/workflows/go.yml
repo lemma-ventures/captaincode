@@ -53,7 +53,7 @@ jobs:
           python-version: '3.12'
       - name: Controller and artifact recovery
         working-directory: examples/openshell-pilot
-        run: python -m unittest test_controller test_pilot test_landing test_worker test_response test_tool_secrets test_profiles test_task -v
+        run: python -m unittest test_controller test_pilot test_landing test_worker test_response test_tool_secrets test_profiles test_task test_sandbox_worker test_attached -v
 
   secrets:
     runs-on: ubuntu-latest
