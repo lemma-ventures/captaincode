@@ -89,3 +89,65 @@ func TestAppliedEditsDoNotDuplicateHeadingsOrKeepPlaceholders(t *testing.T) {
 	assert.NotContains(t, string(w), "(add the first heuristic", "placeholder retired once real content exists")
 	assert.Contains(t, string(w), "Cross-check every slide")
 }
+
+// Live 2026-12-17: the model wrote VISION as paragraphs, not bullets. The
+// register still read as a template, so a second bootstrap appended the same
+// document again, and doctor kept asking for one.
+func TestASecondBootstrapLeavesProseAlone(t *testing.T) {
+	repo := repoWithDocs(t)
+	brain := EuclidBrain{Root: filepath.Join(repo, ".euclid"), Kind: "repo", Label: "repo:widget"}
+	edits := []RegisterEdit{{File: "VISION.md", Mode: "append", Text: "# VISION\n\nWidget is a billing engine for co-ops.\n\nIt serves their treasurers."}}
+
+	touched, err := ApplyBootstrap(brain, edits)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"VISION.md"}, touched, "a fresh VISION is filled")
+	first, err := os.ReadFile(filepath.Join(brain.Root, "VISION.md"))
+	require.NoError(t, err)
+	assert.NotContains(t, templateRegisters(brain.Root, "repo"), "VISION.md", "doctor stops asking for a bootstrap")
+
+	touched, err = ApplyBootstrap(brain, edits)
+	require.NoError(t, err)
+	assert.Empty(t, touched)
+	second, err := os.ReadFile(filepath.Join(brain.Root, "VISION.md"))
+	require.NoError(t, err)
+	assert.Equal(t, string(first), string(second), "the second run changes nothing")
+}
+
+func TestTemplateRegistersAreToldFromFilledOnes(t *testing.T) {
+	// Both directions: a template taken for content is never filled, and
+	// content taken for a template is written over again.
+	t.Setenv("EUCLID_TEMPLATE_DIR", "")
+	const labels = "# VISION - north star\n\nWhat the host project is and aims to become. Mirror the\nauthoritative sources.\n\n- What the project is:\n- Who it serves:\n"
+	for name, c := range map[string]struct {
+		file, text string
+		template   bool
+	}{
+		"an intro over empty labels":    {"VISION.md", labels, true},
+		"an intro over a placeholder":   {"WISDOM.md", "# WISDOM\n\nLessons proven in this\nrepo.\n\n- (add the first heuristic your\n  work here earns)\n", true},
+		"a map of the brain alone":      {"MAP.md", "# MAP\n\nWhere things live.\n\n| area | path | what lives there |\n|---|---|---|\n| memory | `.euclid/memory/` | registers |\n\nSearch with `python3 .euclid/bin/search.py`\nbefore grep.\n", true},
+		"a comment":                     {"VISION.md", "# VISION\n\n<!-- fill this in\nfrom the README -->\n", true},
+		"an empty file":                 {"VISION.md", "", true},
+		"a map told as a paragraph":     {"MAP.md", builtinRegisters["MAP.md"] + "\nCode is in src/. Memory is in .euclid/.\n", false},
+		"paragraphs after empty labels": {"VISION.md", labels + "\n# VISION\n\nA billing engine.\n", false},
+		"one paragraph of its own":      {"VISION.md", "# VISION\n\nA billing engine for co-ops.\n", false},
+		"paragraphs after the builtin":  {"VISION.md", builtinRegisters["VISION.md"] + "\nA billing engine.\n", false},
+		"a label filled underneath":     {"VISION.md", "# VISION\n\n- What the project is:\n  a billing engine\n", false},
+		"a numbered list":               {"VISION.md", labels + "\n1. Bill every co-op.\n", false},
+		"prose under a kept heading":    {"BRAIN.md", "# BRAIN\n\n## Current state\n\nThe ledger rewrite is in review.\n", false},
+	} {
+		assert.Equal(t, c.template, isTemplateRegister(c.file, c.text), name)
+	}
+	for _, name := range registersOf("repo") {
+		assert.True(t, isTemplateRegister(filepath.Base(name), builtinRegisters[name]), "builtin %s", name)
+	}
+}
+
+// A template folder with its own wording is a template while it is in use.
+func TestACustomTemplateFolderStaysATemplate(t *testing.T) {
+	dir := t.TempDir()
+	text := "# VISION\n\nSay where this is going.\n\nKeep it to one page.\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "VISION.md"), []byte(text), 0o644))
+	t.Setenv("EUCLID_TEMPLATE_DIR", dir)
+	assert.True(t, isTemplateRegister("VISION.md", text))
+	assert.False(t, isTemplateRegister("VISION.md", text+"\nA billing engine.\n"))
+}
