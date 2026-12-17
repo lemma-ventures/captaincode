@@ -64,7 +64,22 @@ func (b *brain) openShellChat(w http.ResponseWriter, r *http.Request, req oaiCha
 		writeErr(w, http.StatusBadRequest, "openshell: /team /openshell plans its own workers; drop /team to run typed /openshell stages")
 		return
 	}
+	// The run key below joins a retry to the run in progress, so it keeps the
+	// whole conversation even when the sandbox gets the typed message alone.
+	conversation := prompt
+	typedOnly := captaincode.OpenShellAttached() && !planned && len(wf.Stages) == 0
+	if typedOnly {
+		// An attached sandbox runs its own OpenCode with its own system
+		// prompt. The TUI's system prompt is longer than the limit below and
+		// names host paths, so /openshell typed in captaincode was refused
+		// (live 2026-12-14). The sandbox gets the typed task alone.
+		prompt = stripCaptainDirectives(raw)
+	}
 	if openShellTaskEmpty(raw) || utf8.RuneCountInString(prompt+rules) > 16384 || strings.ContainsRune(prompt, 0) {
+		if typedOnly {
+			writeErr(w, http.StatusBadRequest, "openshell: provide a task of at most 16384 characters in the typed message")
+			return
+		}
 		writeErr(w, http.StatusBadRequest, "openshell: provide a user task and at most 16384 characters of conversation; host compaction is disabled")
 		return
 	}
@@ -82,7 +97,7 @@ func (b *brain) openShellChat(w http.ResponseWriter, r *http.Request, req oaiCha
 	if r.Context().Err() != nil {
 		return
 	}
-	key := fmt.Sprintf("openshell-http\x00%s\x00%x", req.ws.Dir, sha256.Sum256([]byte(raw+"\x00"+prompt)))
+	key := fmt.Sprintf("openshell-http\x00%s\x00%x", req.ws.Dir, sha256.Sum256([]byte(raw+"\x00"+conversation)))
 	b.wmu.Lock()
 	if b.solo == nil {
 		b.solo = map[string]*soloRun{}
@@ -231,7 +246,7 @@ func (b *brain) openShellChat(w http.ResponseWriter, r *http.Request, req oaiCha
 			err = ctx.Err()
 		}
 	}
-	if err == nil && res.Export == nil {
+	if err == nil && res.Export == nil && !res.AnswerOnly {
 		err = errors.New("openshell: worker returned no verified export")
 	}
 	var saveErr error
@@ -253,7 +268,7 @@ func (b *brain) openShellChat(w http.ResponseWriter, r *http.Request, req oaiCha
 	}
 	text := res.Text + "\ntask: " + taskID + "\n"
 	b.recordSolo(key, captaincode.Result{Text: text}, nil)
-	b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: "openshell", Model: "openshell", Text: "verified export (not applied)", Ms: res.DurationMs})
+	b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: "openshell", Model: "openshell", Text: openShellDoneText(res), Ms: res.DurationMs})
 	turnSpend.add(req.ws.Steer, captaincode.LegOpenShell, res)
 	emit(text)
 	finish()
@@ -374,4 +389,11 @@ func openShellPlanLines(plan captaincode.OpenShellPlanRecord, limit int) []strin
 		lines = append(lines, fmt.Sprintf("w%d: %s", i+1, terminalSafe(strings.Join(strings.Fields(brief), " "), limit)))
 	}
 	return lines
+}
+
+func openShellDoneText(res captaincode.Result) string {
+	if res.AnswerOnly {
+		return "answer (no repository change)"
+	}
+	return "verified export (not applied)"
 }

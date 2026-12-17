@@ -1660,6 +1660,9 @@ func (ws Workspace) RunOpenShell(ctx context.Context, task string) (Result, erro
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, workerTimeout())
 	defer stop()
+	if OpenShellAttached() {
+		return runAttachedOpenShell(ctx, task, ws.Steer)
+	}
 	runner, team, err := openShellConfig(ctx, ws.Dir, task)
 	if err != nil {
 		return openShellRefused(err)

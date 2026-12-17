@@ -1,0 +1,149 @@
+package captaincode
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeAttached is a stand-in attached.py. It records the environment it
+// was given and writes the report the FAKE_* settings ask for.
+const fakeAttached = `import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+state = Path(args[args.index("--state") + 1])
+(state / "env.json").write_text(json.dumps(dict(os.environ)))
+prompt = Path(args[args.index("--prompt-file") + 1]).read_text()
+mode = os.environ.get("CAPTAIN_OPENSHELL_PROFILE", "")
+if mode == "no-report":
+    sys.exit(2)
+report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refused" if mode == "fail" else "",
+          "cleanup": "delete not confirmed" if mode == "leak" else "deleted", "sandbox": "cc-mcp-1",
+          "profile": mode, "mcp_url": "https://data.example.org:443/mcp", "seconds": 42.0,
+          "waiver": "attached mode is not qualified; run under the demo waiver", "token_readable_by_agent": True,
+          "shield": {"requests": 7, "refused": 0, "settled_usd": 0.0123},
+          "worker": {"usage": {"steps": 3, "tool_calls": {"captain-mcp_get_item": 1}}}}
+(state / "attached.json").write_text(json.dumps(report))
+(state / "answer.txt").write_text("summary of: " + prompt)
+sys.exit(0 if report["verdict"] == "pass" else 1)
+`
+
+func attachedEnv(t *testing.T, profile string) string {
+	t.Helper()
+	home := t.TempDir()
+	pilot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(pilot, "attached.py"), []byte(fakeAttached), 0o600))
+	t.Setenv("HOME", home)
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "1")
+	t.Setenv("CAPTAIN_OPENSHELL_PILOT", pilot)
+	t.Setenv("CAPTAIN_OPENSHELL_PROFILE", profile)
+	t.Setenv("CAPTAIN_OPENSHELL_MCP_TOKEN_FILE", "/path/to/token")
+	t.Setenv("CAPTAIN_OPENSHELL_PREPARED", "")
+	t.Setenv("UNRELATED_SECRET", "must-not-pass")
+	return home
+}
+
+func TestAttachedOpenShellAnswersWithStatisticsAndNoExport(t *testing.T) {
+	home := attachedEnv(t, "kimi-pro-fireworks")
+	res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise the report")
+	require.NoError(t, err)
+	assert.True(t, res.AnswerOnly)
+	assert.Nil(t, res.Export)
+	assert.InDelta(t, 0.0123, res.CostUSD, 1e-9)
+	assert.True(t, strings.HasPrefix(res.Text, "summary of: summarise the report"), res.Text)
+	for _, want := range []string{"Shield: 7 model requests, 0 refused, $0.0123 settled", "sandbox cc-mcp-1: deleted",
+		"waiver: attached mode is not qualified", "https://data.example.org:443/mcp", "captain-mcp_get_item:1", "revoke it now", "sandbox saw this message only"} {
+		assert.Contains(t, res.Text, want)
+	}
+	states, err := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "env.json"))
+	require.NoError(t, err)
+	require.Len(t, states, 1)
+	env, err := os.ReadFile(states[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(env), `"CAPTAIN_OPENSHELL_MCP_TOKEN_FILE": "/path/to/token"`)
+	assert.NotContains(t, string(env), "UNRELATED_SECRET")
+}
+
+func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
+	for _, tc := range []struct{ profile, want string }{
+		{"fail", "policy refused"},
+		{"leak", "not confirmed deleted"},
+		{"no-report", "no readable report"},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			attachedEnv(t, tc.profile)
+			res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+			require.ErrorContains(t, err, tc.want)
+			assert.Nil(t, res.Export)
+		})
+	}
+}
+
+func TestAttachedOpenShellNeedsATrustedPilot(t *testing.T) {
+	attachedEnv(t, "kimi-pro-fireworks")
+	t.Setenv("CAPTAIN_OPENSHELL_PILOT", "")
+	_, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.ErrorContains(t, err, "CAPTAIN_OPENSHELL_PILOT")
+}
+
+func TestOpenShellWithoutAttachStillNeedsThePreparedRuntime(t *testing.T) {
+	attachedEnv(t, "kimi-pro-fireworks")
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "")
+	_, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.ErrorContains(t, err, "CAPTAIN_OPENSHELL_PREPARED")
+}
+
+// fakeStoppable stands in for attached.py during a long worker: it starts a
+// child (the openshell exec) and, on SIGTERM, writes its report and exits.
+const fakeStoppable = `import json, os, signal, subprocess, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+state = Path(args[args.index("--state") + 1])
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+(state / "child.pid").write_text(str(child.pid))
+def stop(*_):
+    (state / "attached.json").write_text(json.dumps({"verdict": "fail", "error": "stopped by SIGTERM",
+        "cleanup": "deleted", "sandbox": "cc-mcp-2"}))
+    sys.exit(1)
+signal.signal(signal.SIGTERM, stop)
+(state / "started").write_text("")
+time.sleep(60)
+`
+
+func TestAttachedOpenShellStopReachesTheWholeProcessGroup(t *testing.T) {
+	home := attachedEnv(t, "kimi-pro-fireworks")
+	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("CAPTAIN_OPENSHELL_PILOT"), "attached.py"), []byte(fakeStoppable), 0o600))
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for {
+			if found, _ := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "started")); len(found) == 1 {
+				cancel()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	start := time.Now()
+	res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(ctx, "summarise")
+	require.Error(t, err)
+	// The child holds the output pipe: had it not been signalled, Run would
+	// wait for its 60 seconds.
+	assert.Less(t, time.Since(start), 20*time.Second)
+	assert.Contains(t, res.Text, "sandbox cc-mcp-2: deleted")
+	pids, _ := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "child.pid"))
+	require.Len(t, pids, 1)
+	data, err := os.ReadFile(pids[0])
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(string(data))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil }, 5*time.Second, 50*time.Millisecond,
+		"the exec child outlived the stop")
+}

@@ -1,0 +1,157 @@
+package captaincode
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// openShellAttachedEnvKeys are the settings attached.py reads, on top of
+// openShellEnvKeys. The MCP token never passes here: only the path of the
+// file that holds it, which attached.py reads and sends to the worker on
+// stdin.
+var openShellAttachedEnvKeys = []string{"CAPTAIN_OPENSHELL_PROFILE", "CAPTAIN_OPENSHELL_IMAGE",
+	"CAPTAIN_OPENSHELL_PROVIDER", "CAPTAIN_OPENSHELL_POLICY", "CAPTAIN_OPENSHELL_MCP_URL",
+	"CAPTAIN_OPENSHELL_MCP_TOOLS", "CAPTAIN_OPENSHELL_MCP_TOKEN_FILE", "CAPTAIN_OPENSHELL_DEMO_WAIVER",
+	"CAPTAIN_OPENSHELL_SHIELD_AUDIT"}
+
+// OpenShellAttached reports whether /openshell answers on an existing
+// OpenShell gateway with an MCP server (attached.py) instead of running the
+// pilot's edit task.
+func OpenShellAttached() bool {
+	return os.Getenv("CAPTAIN_OPENSHELL_ATTACH") == "1"
+}
+
+type openShellAttachedReport struct {
+	Verdict   string  `json:"verdict"`
+	Error     string  `json:"error"`
+	Cleanup   string  `json:"cleanup"`
+	Sandbox   string  `json:"sandbox"`
+	Profile   string  `json:"profile"`
+	MCPURL    string  `json:"mcp_url"`
+	Waiver    string  `json:"waiver"`
+	Seconds   float64 `json:"seconds"`
+	Checked   bool    `json:"policy_checked"`
+	TokenRead bool    `json:"token_readable_by_agent"`
+	Shield    *struct {
+		Requests   int     `json:"requests"`
+		Refused    int     `json:"refused"`
+		SettledUSD float64 `json:"settled_usd"`
+	} `json:"shield"`
+	Worker *struct {
+		Usage struct {
+			Steps     int            `json:"steps"`
+			ToolCalls map[string]int `json:"tool_calls"`
+			CostUSD   float64        `json:"cost_usd"`
+		} `json:"usage"`
+	} `json:"worker"`
+}
+
+// runAttachedOpenShell answers one /openshell turn with attached.py. It
+// lands nothing: the answer is text, so the result is AnswerOnly and carries
+// no export.
+func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Result, error) {
+	ctx, stopped, detach := interruptible(ctx, steer, LegOpenShell)
+	defer detach()
+	pilot := strings.TrimSpace(os.Getenv("CAPTAIN_OPENSHELL_PILOT"))
+	if pilot == "" {
+		return openShellRefused(errors.New("openshell: set CAPTAIN_OPENSHELL_PILOT to the examples/openshell-pilot directory of a Captain checkout you trust"))
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return openShellRefused(err)
+	}
+	base := filepath.Join(home, ".captaincode", "openshell")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return openShellRefused(err)
+	}
+	state, err := os.MkdirTemp(base, time.Now().UTC().Format("20060102T150405Z")+"-attached-")
+	if err != nil {
+		return openShellRefused(err)
+	}
+	prompt := filepath.Join(state, "prompt.txt")
+	if err := writeOpenShellFile(prompt, []byte(task)); err != nil {
+		return openShellRefused(err)
+	}
+	log, err := os.OpenFile(filepath.Join(state, "attached.log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return openShellRefused(err)
+	}
+	defer log.Close()
+	start := time.Now()
+	cmd := exec.CommandContext(ctx, "python3", "-B", filepath.Join(pilot, "attached.py"), "--state", state,
+		"--prompt-file", prompt, "--timeout", fmt.Sprint(int(workerTimeout().Seconds())))
+	cmd.Env = openShellEnv()
+	for _, key := range openShellAttachedEnvKeys {
+		if v, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+v)
+		}
+	}
+	out := &cappedWriter{w: log, n: openShellFileLimit}
+	cmd.Stdout, cmd.Stderr = out, out
+	// SIGTERM to the whole group, not SIGKILL: attached.py deletes its
+	// sandbox on the way out, and its openshell exec child must stop too, or
+	// the worker keeps running with the token until its own timeout.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = openShellWaitDelay
+	runErr := cmd.Run()
+	res := Result{DurationMs: time.Since(start).Milliseconds(), AnswerOnly: true}
+	data, err := readOpenShellFile(filepath.Join(state, "attached.json"), openShellFileLimit)
+	var report openShellAttachedReport
+	if err == nil {
+		err = json.Unmarshal(data, &report)
+	}
+	if err != nil {
+		return res, fmt.Errorf("openshell: attached run left no readable report (%v): %w; log %s", runErr, err, state)
+	}
+	if report.Shield != nil {
+		res.CostUSD = report.Shield.SettledUSD
+	}
+	if answer, err := readOpenShellFile(filepath.Join(state, "answer.txt"), openShellAnswerLimit); err == nil {
+		res.Text = strings.TrimSpace(string(answer))
+	}
+	res.Text = strings.TrimSpace(res.Text + "\n\n" + attachedSummary(report, state))
+	switch {
+	case stopped.Load() || ctx.Err() != nil:
+		return res, ErrInterrupted
+	case report.Cleanup != "deleted":
+		return res, fmt.Errorf("openshell: sandbox %s was not confirmed deleted; record %s", report.Sandbox, state)
+	case report.Verdict != "pass" || runErr != nil:
+		return res, fmt.Errorf("openshell: attached run failed: %s\n%s", report.Error, attachedSummary(report, state))
+	}
+	return res, nil
+}
+
+// attachedSummary is the statistics line under the answer: what ran, where,
+// what Shield counted and that the sandbox is gone.
+func attachedSummary(r openShellAttachedReport, state string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "OpenShell (attached, %s): %s via MCP %s", r.Profile, r.Verdict, r.MCPURL)
+	if r.Waiver != "" {
+		fmt.Fprintf(&b, "\nwaiver: %s", r.Waiver)
+	}
+	// Each attached turn is a fresh sandbox given the typed message alone,
+	// so a follow-up that leans on an earlier answer must restate it.
+	b.WriteString("\ncontext: the sandbox saw this message only, not earlier turns")
+	if r.TokenRead {
+		b.WriteString("\nthe agent could read the MCP token (OpenCode has bash): revoke it now")
+	}
+	if r.Shield != nil {
+		fmt.Fprintf(&b, "\nShield: %d model requests, %d refused, $%.4f settled", r.Shield.Requests, r.Shield.Refused, r.Shield.SettledUSD)
+	} else {
+		b.WriteString("\nShield: no audit read (set CAPTAIN_OPENSHELL_SHIELD_AUDIT)")
+	}
+	if r.Worker != nil {
+		fmt.Fprintf(&b, "\nworker: %d steps, tool calls %v", r.Worker.Usage.Steps, r.Worker.Usage.ToolCalls)
+	}
+	fmt.Fprintf(&b, "\nsandbox %s: %s; %.0fs; record %s", r.Sandbox, r.Cleanup, r.Seconds, state)
+	return b.String()
+}
