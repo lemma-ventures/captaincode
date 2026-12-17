@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from profiles import profile
@@ -124,6 +125,7 @@ def run(args, token, cli="openshell"):
     def openshell(*argv, **kwargs):
         return subprocess.run([cli, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
 
+    start = time.monotonic()
     if openshell("sandbox", "get", args.sandbox, stdin=subprocess.DEVNULL, timeout=30).returncode:
         raise RuntimeError(f"no sandbox named {args.sandbox}; this command never creates one")
     selected = profile(args.profile)
@@ -139,10 +141,17 @@ def run(args, token, cli="openshell"):
                              stdin=subprocess.DEVNULL, timeout=90)
         if uploaded.returncode:
             raise RuntimeError("upload into the sandbox failed")
-    result = openshell("sandbox", "exec", "--name", args.sandbox, "--no-tty", "--no-login-shell",
-                       "--timeout", str(args.timeout), "--", "sh", "-c", LAUNCH, "worker",
-                       args.workdir, "pilot/" + selected["model"],
-                       input=(token + "\n").encode(), timeout=args.timeout + 30)
+    # The limit covers the check and the upload above too.
+    limit = max(1, int(args.timeout - (time.monotonic() - start)))
+    try:
+        result = openshell("sandbox", "exec", "--name", args.sandbox, "--no-tty", "--no-login-shell",
+                           "--timeout", str(limit), "--", "sh", "-c", LAUNCH, "worker",
+                           args.workdir, "pilot/" + selected["model"],
+                           input=(token + "\n").encode(), timeout=limit + 30)
+    except subprocess.TimeoutExpired as late:
+        # The gateway did not end the exec at its limit: the same ending, and
+        # what the worker printed so far is kept.
+        result = subprocess.CompletedProcess(late.cmd, 124, late.output or b"")
     if token.encode() in result.stdout:
         raise RuntimeError("the worker printed the MCP token; transcript not kept")
     args.out.write_bytes(result.stdout)

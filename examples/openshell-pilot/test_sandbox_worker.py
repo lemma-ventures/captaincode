@@ -8,7 +8,9 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -155,6 +157,25 @@ class SandboxWorkerTests(unittest.TestCase):
         self.assertTrue(all(TOKEN not in p.read_text() for p in uploaded.glob("*.*")))
         self.assertIn("--name", calls[2]["argv"])
         self.assertEqual(calls[2]["argv"][calls[2]["argv"].index("--name") + 1], "sandbox-a")
+
+    def test_an_exec_the_gateway_never_ends_counts_as_the_time_limit(self):
+        ran, clock = [], [0.0]
+
+        def run(argv, **options):
+            ran.append(argv)
+            clock[0] += 25 if argv[2] == "upload" else 0
+            if argv[2] == "exec":
+                raise subprocess.TimeoutExpired(argv, options["timeout"], output=b"so far")
+            return subprocess.CompletedProcess(argv, 0, b"")
+
+        printed = io.StringIO()
+        with unittest.mock.patch.object(sandbox_worker.subprocess, "run", run), contextlib.redirect_stdout(printed), \
+                unittest.mock.patch.object(sandbox_worker, "time", types.SimpleNamespace(monotonic=lambda: clock[0])):
+            self.assertEqual(self.main(extra=["--timeout", "100"]), 1)
+        self.assertEqual(json.loads(printed.getvalue())["exit"], 124)
+        self.assertEqual((self.root / "out.jsonl").read_bytes(), b"so far")
+        # A slow upload comes out of the worker's own time, not the caller's margin.
+        self.assertEqual(ran[-1][ran[-1].index("--timeout") + 1], "75")
 
     def test_a_missing_sandbox_is_never_created(self):
         self.assertEqual(self.main(sandbox="sandbox-b"), 2)

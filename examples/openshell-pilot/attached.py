@@ -366,9 +366,9 @@ def delete(openshell, sandbox):
         except (OSError, subprocess.SubprocessError) as error:
             return subprocess.CompletedProcess(argv, 1, str(error).encode())
 
-    accepted = False
     while time.monotonic() < deadline:
-        accepted = accepted or gateway("sandbox", "delete", sandbox).returncode == 0
+        # Each time: a delete the gateway accepted can still fail.
+        gateway("sandbox", "delete", sandbox)
         listed = gateway("sandbox", "list", "--page-size", "1000", "--output", "json")
         try:
             page = json.loads(listed.stdout)

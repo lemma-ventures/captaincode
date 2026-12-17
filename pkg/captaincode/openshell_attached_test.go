@@ -37,7 +37,7 @@ report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refu
           "worker": {"usage": {"steps": 3, "tool_calls": {"captain-mcp_get_item": 1}}}}
 (state / "attached.json").write_text(json.dumps(report))
 (state / "answer.txt").write_text("summary of: " + prompt)
-sys.exit(0 if report["verdict"] == "pass" else 1)
+sys.exit(0 if report["verdict"] == "pass" and mode != "exits-1" else 1)
 `
 
 func attachedEnv(t *testing.T, profile string) string {
@@ -78,6 +78,7 @@ func TestAttachedOpenShellAnswersWithStatisticsAndNoExport(t *testing.T) {
 
 func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 	for _, tc := range []struct{ profile, want string }{
+		{"exits-1", "exit status 1"}, // its report says pass
 		{"fail", "policy refused"},
 		{"leak", "sandbox cc-mcp-1 was not confirmed deleted"},
 		{"no-sandbox", "no tools named"}, // a refused setting, not a lost sandbox
@@ -87,6 +88,9 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 			attachedEnv(t, tc.profile)
 			res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
 			require.ErrorContains(t, err, tc.want)
+			if tc.profile != "leak" {
+				assert.NotContains(t, err.Error(), "not confirmed deleted")
+			}
 			assert.Nil(t, res.Export)
 		})
 	}

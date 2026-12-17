@@ -439,6 +439,26 @@ class AttachedTests(unittest.TestCase):
         (self.state / "transcript.jsonl").unlink()
         self.assertNotIn("timed_out", self.main()[1])
 
+    def test_the_worker_gets_what_the_sandbox_left_of_the_turn(self):
+        given, clock = [], [0.0]
+        real = attached.subprocess.run
+
+        def slow(argv, **options):
+            if list(argv[1:3]) == ["sandbox", "create"]:
+                clock[0] += 300
+            return real(argv, **options)
+
+        def worker(args, token, cli):
+            given.append(args.timeout)
+            raise RuntimeError("enough")
+
+        with unittest.mock.patch.object(attached.subprocess, "run", slow), \
+                unittest.mock.patch.object(attached.sandbox_worker, "run", worker), \
+                unittest.mock.patch.object(attached, "time", types.SimpleNamespace(
+                    monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))):
+            self.main()
+        self.assertEqual(given, [1800 - 300 - attached.WORKER_MARGIN])
+
     def test_no_worker_starts_when_the_turn_has_no_time_left(self):
         status = attached.main(["--state", str(self.state), "--prompt-file", str(self.prompt), "--timeout", "20"],
                                environ=self.env, cli=str(self.cli))
