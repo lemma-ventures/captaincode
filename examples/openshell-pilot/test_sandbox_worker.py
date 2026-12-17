@@ -111,6 +111,12 @@ class SandboxWorkerTests(unittest.TestCase):
         no_pdf = {"*": "allow", "*.pdf": "deny", "*.PDF": "deny"}
         for tools in (None, ["bash", "read"]):
             self.assertEqual(sandbox_worker.opencode_config("anthropic", "http://h:1/mcp", tools)["permission"]["read"], no_pdf)
+        # Either list alone withholds read too, unless it names read.
+        for tools, mcp_tools in ((None, ["list_items"]), ([], None), (["bash"], None)):
+            with self.subTest(tools=tools, mcp_tools=mcp_tools):
+                permission = sandbox_worker.opencode_config("anthropic", "http://h:1/mcp", tools, mcp_tools)["permission"]
+                self.assertEqual(permission["*"], "deny")
+                self.assertNotIn("read", permission)
         with self.assertRaises(SystemExit):
             sandbox_worker.arguments(["--sandbox", "s", "--mcp-port", "1", "--prompt-file", "p",
                                       "--out", str(self.root / "o"), "--mcp-tools", "list_items,../x"])

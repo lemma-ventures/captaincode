@@ -64,7 +64,7 @@ def opencode_config(name, mcp_url, tools=None, mcp_tools=None):
         config["permission"] = {"*": "deny", **{tool: "allow" for tool in tools or []},
                                 **{mcp_tool(tool): "allow" for tool in mcp_tools or []},
                                 "external_directory": "allow"}
-    if tools is None or "read" in tools:
+    if (tools is None and mcp_tools is None) or "read" in (tools or []):
         # Shield refuses a request that holds a PDF, and the PDF would stay in
         # every later one. Refused here, only the read fails.
         config["permission"]["read"] = {"*": "allow", "*.pdf": "deny", "*.PDF": "deny"}
