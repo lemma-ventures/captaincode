@@ -167,7 +167,7 @@ class AttachedTests(unittest.TestCase):
         status, report = self.main()
         self.assertEqual(status, 0, report)
         permission = json.loads((self.root / "uploaded-opencode.json").read_text())["permission"]
-        allowed = {tool for tool, rule in permission.items() if rule == "allow"} - {"external_directory"}
+        allowed = {tool for tool, rule in permission.items() if rule == "allow" or tool == "read" and rule["*"] == "allow"} - {"external_directory"}
         listed = self.env["CAPTAIN_OPENSHELL_MCP_TOOLS"].split(",")
         self.assertEqual(allowed, {"bash", "read", *("captain-mcp_" + tool for tool in listed)})
         self.assertEqual(permission["*"], "deny")

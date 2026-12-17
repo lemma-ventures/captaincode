@@ -632,6 +632,24 @@ class ShieldTests(unittest.TestCase):
         self.assertEqual((self.service.committed, self.service.forwarded), (0.0, 0))
         self.assertEqual(self.service.EvaluateHttpRequest(self.opus_request("r-9"), self.context()).decision, 1)
 
+    def test_an_image_is_reserved_at_its_most_tokens_and_a_document_is_refused(self):
+        from profiles import IMAGE_TOKENS, PROMPT_MARGIN
+        self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                "claude-opus-5-5", "anthropic-opus", 5)
+        def holding(request_id, kind, source):
+            request = self.opus_request(request_id)
+            result = {"type": "tool_result", "tool_use_id": "t", "content": [{"type": kind, "source": source}]}
+            request.body = json.dumps(dict(json.loads(request.body), messages=[{"role": "user", "content": [result]}])).encode()
+            return self.service.EvaluateHttpRequest(request, self.context())
+        for index, (kind, source) in enumerate([("document", {"type": "url", "url": "https://example.com/"}),
+                                                ("image", {"type": "url", "url": "https://example.com/"})]):
+            self.assertEqual(holding(f"r-{index}", kind, source).decision, 2)
+        self.assertEqual((self.service.committed, self.service.forwarded), (0.0, 0))
+        result = holding("r-9", "image", {"type": "base64", "media_type": "image/png", "data": "aGk="})
+        self.assertEqual(result.decision, 1)
+        self.assertAlmostEqual(self.service.committed, (
+            (len(result.body) + PROMPT_MARGIN + IMAGE_TOKENS) * 8.0 + json.loads(result.body)["max_tokens"] * 20.0) * 1.1 / 1e6)
+
     def test_only_a_shield_with_a_limit_needs_a_readable_audit(self):
         # A crash can leave half a line. Without a limit nothing is counted
         # from the audit, so it must not stop Shield; with one, the spend
@@ -718,7 +736,7 @@ class ShieldTests(unittest.TestCase):
         result = service.EvaluateHttpRequest(first, self.context())
         self.assertEqual(result.decision, 1)
         self.assertEqual(json.loads(result.body)["provider"]["max_price"], {"prompt": 0.45, "completion": 0.95, "request": 0})
-        worst = reservation(result.body, 1024, "cerebras")
+        worst = reservation(result.body, 1024, "cerebras", 0)
         self.assertAlmostEqual(service.committed, worst)
         request_row = self.rows()[-1]
         self.assertEqual((request_row["reserved_usd"], request_row["body_bytes"]), (worst, len(result.body)))

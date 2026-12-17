@@ -536,7 +536,7 @@ every worker the plan can start and passes each share to that worker's controlle
 Shield enforces the same share. Shield holds it request by request:
 
 - Before forwarding, it reserves the request's worst case: the forwarded body's
-  bytes plus 4,096 bound the prompt tokens, the clamped `max_tokens` bounds the
+  bytes plus 4,096, and 4,784 for each image, bound the prompt tokens, the clamped `max_tokens` bounds the
   completion, both priced at the lane's ceiling in `profiles.py`. The ceiling goes
   to OpenRouter as `max_price` with a zero per-request fee, so a lane that costs
   more is refused before it generates.
@@ -550,8 +550,12 @@ Shield enforces the same share. Shield holds it request by request:
   usage holds only known keys: valid counts, no paid server tools, no extra
   iterations and cache writes that add up. Only the request fields listed in
   `profiles.py` pass, so fast mode, a region or `context_management` cannot raise
-  the price. On those lanes the reservation prices every prompt token as a cache
-  write, at the 1.1 times a workspace that defaults to US inference pays. A bill above its reservation stops the Shield and fails the
+  the price. The same holds inside messages: text, tool calls and their results
+  pass, and on the `anthropic` lanes an image sent in the request itself. A
+  server tool, a file or a URL in a message is refused, and so is a PDF, whose
+  price its size does not bound. On those lanes the reservation prices every
+  prompt token as a cache write, at the 1.1 times a workspace that defaults to US
+  inference pays. A bill above its reservation stops the Shield and fails the
   worker. A restarted Shield rebuilds its committed total from the fsync'd audit.
 
 Strict caps need an OpenRouter lane. They refuse `/team /openshell` and stages that

@@ -16,6 +16,7 @@ import attached
 import sandbox_worker
 from profiles import pin_request
 
+PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 TOKEN = "mcp-test-token-" + "7" * 24
 # A stand-in for the openshell CLI. It logs each call, keeps uploads in a folder,
 # and runs `sandbox exec` locally with the sandbox paths moved into that folder.
@@ -105,6 +106,9 @@ class SandboxWorkerTests(unittest.TestCase):
                                                 "captain-mcp_save_item": "allow", "external_directory": "allow"})
         self.assertFalse(config["mcp"]["captain-mcp"]["oauth"])
         self.assertEqual(sandbox_worker.opencode_config("anthropic", "http://h:1/mcp")["permission"]["*"], "allow")
+        no_pdf = {"*": "allow", "*.pdf": "deny", "*.PDF": "deny"}
+        for tools in (None, ["bash", "read"]):
+            self.assertEqual(sandbox_worker.opencode_config("anthropic", "http://h:1/mcp", tools)["permission"]["read"], no_pdf)
         with self.assertRaises(SystemExit):
             sandbox_worker.arguments(["--sandbox", "s", "--mcp-port", "1", "--prompt-file", "p",
                                       "--out", str(self.root / "o"), "--mcp-tools", "list_items,../x"])
@@ -247,6 +251,9 @@ class SandboxWorkerTests(unittest.TestCase):
     def test_opencode_on_the_anthropic_lane_reads_shields_event_stream(self):
         from response import message_events
         offered, sent = [], []
+        pdf = self.root / "sandbox/a.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n%%EOF")
+        calls = [{"name": "captain-mcp_list_items", "input": {}}, {"name": "read", "input": {"filePath": str(pdf)}}]
 
         class Model(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -256,10 +263,12 @@ class SandboxWorkerTests(unittest.TestCase):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 offered.append(sorted(tool["name"] for tool in body.get("tools", [])))
                 sent.append(body)
-                done = any(isinstance(m["content"], list) and any(b.get("type") == "tool_result" for b in m["content"])
-                           for m in body["messages"])
-                content = ([{"type": "text", "text": "Found item-one."}] if done else
-                           [{"type": "tool_use", "id": "toolu_1", "name": "captain-mcp_list_items", "input": {}}])
+                results = sum(b.get("type") == "tool_result" for m in body["messages"] if isinstance(m["content"], list)
+                              for b in m["content"])
+                done = results == len(calls) or not body.get("tools")
+                content = [{"type": "text", "text": "Found item-one."}] if done else [
+                    {"type": "thinking", "thinking": "", "signature": "c2ln"},
+                    dict(calls[results], type="tool_use", id=f"toolu_{results}", caller={"type": "direct"})]
                 # The bytes Shield sends the worker for one whole response.
                 data = message_events({"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
                                        "content": content, "stop_reason": "end_turn" if done else "tool_use",
@@ -270,11 +279,16 @@ class SandboxWorkerTests(unittest.TestCase):
                 self.wfile.write(data)
 
         report = self.round_trip(Model, "anthropic-opus", "ANTHROPIC_API_KEY",
-                                 ["--tools", "bash", "--mcp-tools", "list_items"])
+                                 ["--tools", "bash,read", "--mcp-tools", "list_items"])
         self.assert_shield_forwards(sent, "anthropic-opus")
+        # The MCP tool's image is sent whole. A PDF would be too, and Shield
+        # would then refuse every later request: OpenCode refuses the read.
+        kinds = {b["type"] for body in sent for m in body["messages"] if isinstance(m["content"], list) for r in m["content"]
+                 if r["type"] == "tool_result" and isinstance(r["content"], list) for b in r["content"]}
+        self.assertEqual(kinds, {"text", "image"})
         # The run's list is all the model is offered (a title request offers none).
-        self.assertEqual({tuple(tools) for tools in offered if tools}, {("bash", "captain-mcp_list_items")})
-        self.assertEqual(report["usage"]["tool_calls"], {"captain-mcp_list_items": 1})
+        self.assertEqual({tuple(tools) for tools in offered if tools}, {("bash", "captain-mcp_list_items", "read")})
+        self.assertEqual(report["usage"]["tool_calls"], {"captain-mcp_list_items": 1, "read": 1})
         self.assertEqual(report["model"], "claude-opus-5-5")
 
     def assert_shield_forwards(self, sent, profile):
@@ -313,7 +327,8 @@ class SandboxWorkerTests(unittest.TestCase):
                                    "serverInfo": {"name": "stub", "version": "1"}},
                     "tools/list": {"tools": [{"name": "list_items", "description": "List items",
                                               "inputSchema": {"type": "object", "properties": {}}}]},
-                    "tools/call": {"content": [{"type": "text", "text": "item-one"}]},
+                    "tools/call": {"content": [{"type": "text", "text": "item-one"},
+                                               {"type": "image", "mimeType": "image/png", "data": PNG}]},
                 }.get(body["method"], {})
                 data = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode()
                 self.send_response(200)

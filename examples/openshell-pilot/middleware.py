@@ -18,6 +18,7 @@ from profiles import (
     anthropic_cost,
     canonical_calls,
     endpoint,
+    images,
     pin_request,
     profile,
     reservation,
@@ -175,7 +176,8 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                     raise ValueError()
                 charge = None
                 if self.limit is not None:
-                    worst = reservation(body, upstream["max_tokens"], self.inference)
+                    worst = reservation(body, upstream["max_tokens"], self.inference,
+                                        sum(images(m.get("content")) for m in upstream.get("messages", [])))
                     if self.breached or self.committed + worst > self.limit:
                         refused = {"at": time.time(), "sandbox_id": request.context.sandbox_id,
                                    "request_id": request.context.request_id, "phase": "budget_refused",

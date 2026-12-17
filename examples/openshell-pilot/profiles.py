@@ -107,6 +107,28 @@ OPENROUTER_FIELDS = frozenset((
     "model", "max_tokens", "messages", "stream", "stream_options", "stop", "seed", "temperature", "top_p", "top_k",
     "frequency_penalty", "presence_penalty", "reasoning", "reasoning_effort", "response_format", "tools",
     "tool_choice", "parallel_tool_calls", "functions", "function_call", "usage", "user", "provider"))
+# The same for what a message holds. A message can define a server tool, name a
+# file or give a URL that the provider fetches, each outside the sandbox's policy
+# and at a cost the request's size does not show. Each block type names the keys
+# it may have. OpenCode repeats `caller` from a reply's tool call.
+ANTHROPIC_BLOCKS = {
+    "text": {"type", "text", "cache_control"},
+    "image": {"type", "source", "cache_control"},
+    "thinking": {"type", "thinking", "signature"},
+    "redacted_thinking": {"type", "data"},
+    "tool_use": {"type", "id", "name", "input", "caller", "cache_control"},
+    "tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
+}
+# What a tool result may hold. No documents: a PDF's pages bound its price, and
+# its size does not bound its pages.
+RESULT_BLOCKS = {kind: ANTHROPIC_BLOCKS[kind] for kind in ("text", "image")}
+# OpenCode sends these lanes a note in place of any image or PDF.
+OPENROUTER_BLOCKS = {"text": {"type", "text", "cache_control"}}
+OPENROUTER_MESSAGE = {"role", "content", "name", "reasoning", "reasoning_content", "tool_calls", "tool_call_id",
+                      "cache_control"}
+# The most tokens Anthropic counts for one image; a larger one is scaled down.
+# A blank image is far fewer bytes than that.
+IMAGE_TOKENS = 4784
 # Anthropic bills inference in the US at 1.1 times the list price, and a
 # workspace can make that its default for requests that do not say where.
 US_INFERENCE = 1.1
@@ -411,6 +433,8 @@ def pin_request(body, name, capped=False):
         if type(tools) is not list or any(type(tool) is not dict or tool.get("type", "custom") != "custom"
                                           for tool in tools):
             raise ValueError("only client tools are allowed")
+        check_blocks(body.get("system", ""), {"text": ANTHROPIC_BLOCKS["text"]})
+        check_messages(body, ("user", "assistant"), {"role", "content"}, ANTHROPIC_BLOCKS)
         maximum = body.get("max_tokens")
         if type(maximum) is not int or maximum < 1:
             raise ValueError("invalid token limit")
@@ -424,6 +448,7 @@ def pin_request(body, name, capped=False):
         # OpenRouter's server tools (web search) run outside the sandbox too.
         if type(tools) is not list or any(type(tool) is not dict or tool.get("type") != "function" for tool in tools):
             raise ValueError("only client tools are allowed")
+        check_messages(body, ("system", "developer", "user", "assistant", "tool"), OPENROUTER_MESSAGE, OPENROUTER_BLOCKS)
         provider = {
             "only": [selected["route"]], "order": [selected["route"]], "allow_fallbacks": False,
             "data_collection": "deny", "zdr": True,
@@ -437,6 +462,42 @@ def pin_request(body, name, capped=False):
             raise ValueError("invalid token limit")
         body["max_tokens"] = min(maximum, selected["output"])
     return body
+
+
+def check_messages(body, roles, keys, blocks):
+    messages = body.get("messages", [])
+    if type(messages) is not list:
+        raise ValueError("messages must be a list")
+    for message in messages:
+        if type(message) is not dict or message.get("role") not in roles or not set(message) <= keys:
+            raise ValueError("a message has a role or field this lane does not forward")
+        calls = message.get("tool_calls") or []
+        if type(calls) is not list or any(type(call) is not dict or call.get("type") != "function" for call in calls):
+            raise ValueError("only function calls are allowed")
+        check_blocks(message.get("content"), blocks)
+
+
+def check_blocks(content, allowed):
+    if content is None or type(content) is str:
+        return
+    if type(content) is not list:
+        raise ValueError("content must be text or a list")
+    for block in content:
+        kind = block.get("type") if type(block) is dict else None
+        if type(kind) is not str or kind not in allowed or not set(block) <= allowed[kind]:
+            raise ValueError("a message holds content this lane does not forward")
+        if kind == "tool_result":
+            check_blocks(block.get("content"), RESULT_BLOCKS)
+        if kind == "image":
+            source = block.get("source")
+            if type(source) is not dict or set(source) != {"type", "media_type", "data"} or source["type"] != "base64":
+                raise ValueError("only an image sent in the request itself is allowed")
+
+
+def images(content):
+    """The images in one checked message's content, those in tool results included."""
+    blocks = content if type(content) is list else []
+    return sum((block.get("type") == "image") + images(block.get("content")) for block in blocks if type(block) is dict)
 
 
 # Every key an Anthropic usage block may carry for a reply priced here. Any
@@ -496,16 +557,16 @@ def count(n):
     return type(n) is int and 0 <= n < 1 << 32
 
 
-def reservation(body, max_tokens, name):
+def reservation(body, max_tokens, name, image_count):
     """The most one forwarded request can cost, in USD: prompt tokens bounded by
-    the body's bytes plus the template margin, completion tokens by the clamped
-    max_tokens, both at the lane's ceilings."""
+    the body's bytes plus the template margin and each image's most tokens,
+    completion tokens by the clamped max_tokens, both at the lane's ceilings."""
     selected = profile(name)
     prompt, completion = selected["ceiling"]
     # Any prompt token may be written to Anthropic's cache, its dearest input price.
     prompt = max(prompt, selected.get("cache", (0, 0))[1])
     region = US_INFERENCE if selected.get("api") == "anthropic" else 1
-    return ((len(body) + PROMPT_MARGIN) * prompt + max_tokens * completion) * region / 1_000_000
+    return ((len(body) + PROMPT_MARGIN + image_count * IMAGE_TOKENS) * prompt + max_tokens * completion) * region / 1_000_000
 
 
 def canonical_calls(body):
