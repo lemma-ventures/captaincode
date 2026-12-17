@@ -183,6 +183,26 @@ class SandboxWorkerTests(unittest.TestCase):
         # A slow upload comes out of the worker's own time, not the caller's margin.
         self.assertEqual(ran[-1][ran[-1].index("--timeout") + 1], "75")
 
+    def test_no_worker_starts_once_the_check_and_the_upload_used_up_the_time(self):
+        for upload, status, calls in ((99, 0, ["get", "upload", "exec"]), (100, 1, ["get", "upload"]),
+                                      (170, 1, ["get", "upload"])):
+            with self.subTest(upload=upload):
+                ran, clock = [], [0.0]
+
+                def run(argv, **options):
+                    ran.append(argv)
+                    clock[0] += upload if argv[2] == "upload" else 0
+                    return subprocess.CompletedProcess(argv, 0, b"")
+
+                printed = io.StringIO()
+                with unittest.mock.patch.object(sandbox_worker.subprocess, "run", run), \
+                        contextlib.redirect_stdout(printed), unittest.mock.patch.object(
+                            sandbox_worker, "time", types.SimpleNamespace(monotonic=lambda: clock[0])):
+                    self.assertEqual(self.main(extra=["--timeout", "100"]), status)
+                self.assertEqual([argv[2] for argv in ran], calls)
+                self.assertEqual(json.loads(printed.getvalue())["exit"], 124 if status else 0)
+                (self.root / "out.jsonl").unlink()  # written either way: attached.py reads it
+
     def test_a_missing_sandbox_is_never_created(self):
         self.assertEqual(self.main(sandbox="sandbox-b"), 2)
         self.assertEqual([call["argv"][:2] for call in self.calls()], [["sandbox", "get"]])

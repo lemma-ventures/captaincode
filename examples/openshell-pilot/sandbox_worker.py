@@ -141,13 +141,16 @@ def run(args, token, cli="openshell"):
                              stdin=subprocess.DEVNULL, timeout=90)
         if uploaded.returncode:
             raise RuntimeError("upload into the sandbox failed")
-    # The limit covers the check and the upload above too.
-    limit = max(1, int(args.timeout - (time.monotonic() - start)))
+    # The limit covers the check and the upload above too. When they used all of
+    # it, the run ends as out of time and the worker never starts.
+    limit = int(args.timeout - (time.monotonic() - start))
+    result = subprocess.CompletedProcess([], 124, b"")
     try:
-        result = openshell("sandbox", "exec", "--name", args.sandbox, "--no-tty", "--no-login-shell",
-                           "--timeout", str(limit), "--", "sh", "-c", LAUNCH, "worker",
-                           args.workdir, "pilot/" + selected["model"],
-                           input=(token + "\n").encode(), timeout=limit + 30)
+        if limit >= 1:
+            result = openshell("sandbox", "exec", "--name", args.sandbox, "--no-tty", "--no-login-shell",
+                               "--timeout", str(limit), "--", "sh", "-c", LAUNCH, "worker",
+                               args.workdir, "pilot/" + selected["model"],
+                               input=(token + "\n").encode(), timeout=limit + 30)
     except subprocess.TimeoutExpired as late:
         # The gateway did not end the exec at its limit: the same ending, and
         # what the worker printed so far is kept.
