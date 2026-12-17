@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,6 +213,34 @@ func TestOpenShellHTTPCancellationWithholdsEvenCompletedExport(t *testing.T) {
 			assert.Nil(t, stored.AttemptStates[0].Export)
 			assert.Empty(t, b.cancelTree.TaskIDs())
 		})
+	}
+}
+
+// The message of a stopped run replaced the error that named a sandbox still
+// running, with the MCP token in it.
+func TestOpenShellHTTPStoppedRunStillNamesASandboxLeftRunning(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, left := range []bool{false, true} {
+			t.Run(fmt.Sprintf("stream=%v/left=%v", stream, left), func(t *testing.T) {
+				b := openShellHTTPBrain(t)
+				b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+					b.steers.mu.Lock()
+					for steer := range b.steers.live {
+						steer.Interrupt("test interrupt")
+					}
+					b.steers.mu.Unlock()
+					if left {
+						return leg, captaincode.Result{}, errors.Join(&captaincode.SandboxLeftError{Sandbox: "cc-mcp-7", Record: "/state"}, captaincode.ErrInterrupted)
+					}
+					return leg, captaincode.Result{}, captaincode.ErrInterrupted
+				}
+				rec := httptest.NewRecorder()
+				b.chatCompletions(rec, openShellHTTPRequest(t, t.TempDir(), "openshell", "read the report", stream))
+				assert.Equal(t, left, strings.Contains(rec.Body.String(), "sandbox cc-mcp-7 was not confirmed deleted"), rec.Body.String())
+				require.Len(t, b.ledger.AttemptStates, 1)
+				assert.Equal(t, captaincode.StateCancelled, b.ledger.AttemptStates[0].State)
+			})
+		}
 	}
 }
 

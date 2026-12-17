@@ -40,6 +40,10 @@ TOOL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 # MCP tools return, read pages through it.
 WORKER_TOOLS = ("bash", "read")
 WAIVER = "unqualified"
+# Deleting the sandbox, retries and checks included. Captain kills this process
+# three minutes after it stops it (openShellWaitDelay), and the report must be
+# written before that.
+DELETE_SECONDS = 120
 
 
 def config(environ):
@@ -333,10 +337,21 @@ def delete(openshell, sandbox):
     """Delete the sandbox and wait until the gateway's own list no longer
     names it. A failed get proves nothing: a gateway or TLS error fails too,
     and a sandbox counted gone while alive still holds the worker. Nor does one
-    page of a longer list: the name may be on the next."""
-    openshell("sandbox", "delete", sandbox)
-    for _ in range(60):
-        listed = openshell("sandbox", "list", "--page-size", "1000", "--output", "json")
+    page of a longer list: the name may be on the next. A delete that failed is
+    tried again, and a gateway that hangs or fails never raises: the report
+    that names the sandbox is written after this."""
+    deadline = time.monotonic() + DELETE_SECONDS
+
+    def gateway(*argv):
+        try:
+            return openshell(*argv, timeout=max(1, min(30, deadline - time.monotonic())))
+        except (OSError, subprocess.SubprocessError) as error:
+            return subprocess.CompletedProcess(argv, 1, str(error).encode())
+
+    accepted = False
+    while time.monotonic() < deadline:
+        accepted = accepted or gateway("sandbox", "delete", sandbox).returncode == 0
+        listed = gateway("sandbox", "list", "--page-size", "1000", "--output", "json")
         try:
             page = json.loads(listed.stdout)
             whole = page["next_page_token"] == "" and isinstance(page["sandboxes"], list)
@@ -344,7 +359,7 @@ def delete(openshell, sandbox):
             whole = False
         if listed.returncode == 0 and whole and json.dumps(sandbox).encode() not in listed.stdout:
             return "deleted"
-        time.sleep(1)
+        time.sleep(2)
     return "delete not confirmed"
 
 

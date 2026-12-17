@@ -66,6 +66,9 @@ if args[:2] == ["sandbox", "exec"]:
     if os.environ.get("FAKE_ERROR"):
         print(json.dumps({"type": "error", "error": {"name": "APIError", "data": {"message": os.environ["FAKE_ERROR"]}}}))
     sys.exit(int(os.environ.get("FAKE_EXEC_EXIT", "0")))
+if os.environ.get("FAKE_GATEWAY_HANGS") and args[1] in ("delete", "list"):
+    import time
+    time.sleep(60)
 if args[:2] == ["sandbox", "list"]:
     if os.environ.get("FAKE_LIST_FAILS"):
         print(json.dumps({"next_page_token": "", "sandboxes": []})); sys.exit(1)
@@ -79,6 +82,9 @@ if args[:2] == ["sandbox", "list"]:
 if args[:2] == ["sandbox", "delete"]:
     if os.environ.get("FAKE_DELETE_IGNORED"):
         sys.exit(0)
+    if os.environ.get("FAKE_DELETE_FAILS_ONCE") and not (root / "failed").exists():
+        (root / "failed").write_text("")
+        sys.exit(1)
     alive.unlink(missing_ok=True); sys.exit(0)
 sys.exit(3)
 '''
@@ -350,7 +356,8 @@ class AttachedTests(unittest.TestCase):
         # Replace attached's own clock, not time.sleep: subprocess calls time.sleep
         # while it reaps a child, and those calls were counted 1 run in about 75.
         self.addCleanup(setattr, attached, "time", attached.time)
-        attached.time = types.SimpleNamespace(sleep=sleeps.append, monotonic=time.monotonic)
+        # Its clock moves only when it sleeps, so the limit is reached by polling.
+        attached.time = types.SimpleNamespace(sleep=sleeps.append, monotonic=lambda: sum(sleeps))
         # A list with more pages may not have reached this sandbox's name yet,
         # and output without a list of sandboxes says nothing about it.
         for case in [{"FAKE_LIST_FAILS": "1"}, {"FAKE_DELETE_IGNORED": "1"},
@@ -362,11 +369,39 @@ class AttachedTests(unittest.TestCase):
                 (self.state / "transcript.jsonl").unlink(missing_ok=True)
                 status, report = self.main()
                 self.assertEqual((status, report["cleanup"]), (1, "delete not confirmed"))
-                self.assertEqual(len(sleeps), 60)
+                self.assertEqual(sum(sleeps), attached.DELETE_SECONDS)
         sleeps.clear()
         (self.state / "transcript.jsonl").unlink()
         status, report = self.main()
         self.assertEqual((status, report["cleanup"], sleeps), (0, "deleted", []))
+
+    def test_a_failed_delete_is_tried_again(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_DELETE_FAILS_ONCE": "1"}):
+            status, report = self.main()
+        self.assertEqual((status, report["cleanup"]), (0, "deleted"))
+        self.assertFalse((self.root / "alive").exists())
+        self.assertEqual(sum(c["argv"][:2] == ["sandbox", "delete"] for c in self.calls()), 2)
+
+    def test_a_hanging_gateway_still_leaves_a_report_in_time(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_GATEWAY_HANGS": "1"}), \
+                unittest.mock.patch.object(attached, "DELETE_SECONDS", 2):
+            start = time.monotonic()
+            status, report = self.main()
+        self.assertLess(time.monotonic() - start, 20)
+        self.assertEqual((status, report["verdict"], report["cleanup"]), (1, "pass", "delete not confirmed"))
+        self.assertIn("seconds", report)
+
+    def test_deletion_as_a_whole_has_one_limit(self):
+        now = [0.0]
+
+        def hanging(*argv, timeout):
+            now[0] += timeout
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        clock = types.SimpleNamespace(sleep=lambda s: now.__setitem__(0, now[0] + s), monotonic=lambda: now[0])
+        with unittest.mock.patch.object(attached, "time", clock):
+            self.assertEqual(attached.delete(hanging, "cc-mcp-1"), "delete not confirmed")
+        self.assertLessEqual(now[0], attached.DELETE_SECONDS + 2)
 
     def test_the_report_names_the_revision_of_the_scripts_that_ran(self):
         def git(*args):

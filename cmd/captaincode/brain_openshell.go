@@ -241,10 +241,11 @@ func (b *brain) openShellChat(w http.ResponseWriter, r *http.Request, req oaiCha
 	if ctx.Err() != nil || !req.ws.Steer.Interrupted().IsZero() {
 		res.Export = nil
 		res.Text = "OpenShell interrupted: no verified export delivered."
-		err = captaincode.ErrInterrupted
+		cause := captaincode.ErrInterrupted
 		if ctx.Err() != nil {
-			err = ctx.Err()
+			cause = ctx.Err()
 		}
+		err = captaincode.WithSandboxLeft(cause, err)
 	}
 	if err == nil && res.Export == nil && !res.AnswerOnly {
 		err = errors.New("openshell: worker returned no verified export")

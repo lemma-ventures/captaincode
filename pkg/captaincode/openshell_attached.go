@@ -54,6 +54,25 @@ type openShellAttachedReport struct {
 	} `json:"worker"`
 }
 
+// SandboxLeftError names a sandbox the gateway did not confirm deleted. The
+// worker in it can read the MCP token, so this reaches the user however the
+// run ended.
+type SandboxLeftError struct{ Sandbox, Record string }
+
+func (e *SandboxLeftError) Error() string {
+	return fmt.Sprintf("openshell: sandbox %s was not confirmed deleted and may still be running; record %s", e.Sandbox, e.Record)
+}
+
+// WithSandboxLeft is cause, plus the sandbox err names when it names one. A
+// caller that replaces a stopped run's error would otherwise drop the name.
+func WithSandboxLeft(cause, err error) error {
+	var left *SandboxLeftError
+	if errors.As(err, &left) {
+		return errors.Join(left, cause)
+	}
+	return cause
+}
+
 // runAttachedOpenShell answers one /openshell turn with attached.py. It
 // lands nothing: the answer is text, so the result is AnswerOnly and carries
 // no export.
@@ -119,15 +138,20 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 		res.Text = strings.TrimSpace(string(answer))
 	}
 	res.Text = strings.TrimSpace(res.Text + "\n\n" + attachedSummary(report, state))
+	var ended error
 	switch {
 	case stopped.Load() || ctx.Err() != nil:
-		return res, ErrInterrupted
-	case report.Cleanup != "deleted":
-		return res, fmt.Errorf("openshell: sandbox %s was not confirmed deleted; record %s", report.Sandbox, state)
-	case report.Verdict != "pass" || runErr != nil:
-		return res, fmt.Errorf("openshell: attached run failed: %s\n%s", report.Error, attachedSummary(report, state))
+		ended = ErrInterrupted
+	case report.Verdict != "pass":
+		ended = fmt.Errorf("openshell: attached run failed: %s\n%s", report.Error, attachedSummary(report, state))
 	}
-	return res, nil
+	if report.Sandbox != "" && report.Cleanup != "deleted" {
+		return res, errors.Join(&SandboxLeftError{Sandbox: report.Sandbox, Record: state}, ended)
+	}
+	if ended == nil && runErr != nil {
+		ended = fmt.Errorf("openshell: attached run failed: %w; record %s", runErr, state)
+	}
+	return res, ended
 }
 
 // attachedSummary is the statistics line under the answer: what ran, where,

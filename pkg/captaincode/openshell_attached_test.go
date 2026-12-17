@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +26,9 @@ prompt = Path(args[args.index("--prompt-file") + 1]).read_text()
 mode = os.environ.get("CAPTAIN_OPENSHELL_PROFILE", "")
 if mode == "no-report":
     sys.exit(2)
+if mode == "no-sandbox":
+    (state / "attached.json").write_text(json.dumps({"verdict": "fail", "error": "no tools named"}))
+    sys.exit(1)
 report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refused" if mode == "fail" else "",
           "cleanup": "delete not confirmed" if mode == "leak" else "deleted", "sandbox": "cc-mcp-1",
           "profile": mode, "mcp_url": "https://data.example.org:443/mcp", "seconds": 42.0,
@@ -75,7 +79,8 @@ func TestAttachedOpenShellAnswersWithStatisticsAndNoExport(t *testing.T) {
 func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 	for _, tc := range []struct{ profile, want string }{
 		{"fail", "policy refused"},
-		{"leak", "not confirmed deleted"},
+		{"leak", "sandbox cc-mcp-1 was not confirmed deleted"},
+		{"no-sandbox", "no tools named"}, // a refused setting, not a lost sandbox
 		{"no-report", "no readable report"},
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
@@ -85,6 +90,72 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 			assert.Nil(t, res.Export)
 		})
 	}
+}
+
+// A stopped turn whose sandbox is still there must say so: the
+// worker in it can read the MCP token.
+func TestAttachedOpenShellEndingsSayWhatEndedThemAndWhatIsLeft(t *testing.T) {
+	const script = `import json, signal, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+state = Path(args[args.index("--state") + 1])
+def stop(*_):
+    (state / "attached.json").write_text(json.dumps({"verdict": "fail", "error": "stopped by SIGTERM",
+        "cleanup": "CLEANUP", "sandbox": "cc-mcp-2"}))
+    sys.exit(1)
+signal.signal(signal.SIGTERM, stop)
+(state / "started").write_text("")
+time.sleep(60)
+`
+	for _, tc := range []struct {
+		name, cleanup string
+		want          error
+	}{
+		{"stopped, deleted", "deleted", ErrInterrupted},
+		{"stopped, not deleted", "delete not confirmed", ErrInterrupted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := attachedEnv(t, "kimi-pro-fireworks")
+			body := strings.Replace(script, "CLEANUP", tc.cleanup, 1)
+			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("CAPTAIN_OPENSHELL_PILOT"), "attached.py"), []byte(body), 0o600))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			{
+				go func() {
+					for ctx.Err() == nil {
+						if found, _ := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "started")); len(found) == 1 {
+							cancel()
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+				}()
+			}
+			_, err := Workspace{Dir: t.TempDir()}.RunOpenShell(ctx, "summarise")
+			require.ErrorIs(t, err, tc.want)
+			for _, other := range []error{ErrInterrupted, context.DeadlineExceeded} {
+				if other != tc.want {
+					assert.NotErrorIs(t, err, other)
+				}
+			}
+			if tc.cleanup == "deleted" {
+				assert.NotContains(t, err.Error(), "not confirmed deleted")
+			} else {
+				assert.ErrorContains(t, err, "sandbox cc-mcp-2 was not confirmed deleted")
+			}
+		})
+	}
+}
+
+// Captain kills attached.py openShellWaitDelay after it stops it. Deletion
+// must give up, and the report be written, before that.
+func TestAttachedDeletionEndsBeforeCaptainStopsWaiting(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "examples", "openshell-pilot", "attached.py"))
+	require.NoError(t, err)
+	found := regexp.MustCompile(`(?m)^DELETE_SECONDS = (\d+)$`).FindSubmatch(source)
+	require.NotNil(t, found)
+	seconds, err := strconv.Atoi(string(found[1]))
+	require.NoError(t, err)
+	assert.LessOrEqual(t, time.Duration(seconds)*time.Second, openShellWaitDelay-30*time.Second)
 }
 
 func TestAttachedOpenShellNeedsATrustedPilot(t *testing.T) {
