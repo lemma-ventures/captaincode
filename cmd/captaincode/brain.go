@@ -412,6 +412,10 @@ func streamingPath(p string) bool {
 // is held for that long too. Streaming endpoints are exempt (their whole
 // purpose is a write that lasts hours). CAPTAIN_HTTP_WRITE_DEADLINE
 // overrides; 0 turns it off.
+//
+// The deadline runs from the first byte of the reply, not from the request: a
+// handler may wait minutes on a model first, and a deadline spent on that wait
+// threw the finished answer away (2026-12-17, `captain euclid bootstrap`).
 func withWriteDeadline(next http.Handler) http.Handler {
 	d := 60 * time.Second
 	if v := strings.TrimSpace(os.Getenv("CAPTAIN_HTTP_WRITE_DEADLINE")); v != "" {
@@ -420,14 +424,48 @@ func withWriteDeadline(next http.Handler) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d > 0 && !streamingPath(r.URL.Path) {
-			if rc := http.NewResponseController(w); rc != nil {
-				_ = rc.SetWriteDeadline(time.Now().Add(d))
-			}
+		if d <= 0 || streamingPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
 		}
-		next.ServeHTTP(w, r)
+		dw := &deadlineWriter{ResponseWriter: w, d: d}
+		next.ServeHTTP(dw, r)
+		dw.arm() // a handler that wrote nothing: the server sends the headers now
 	})
 }
+
+// deadlineWriter sets the connection's write deadline when the reply begins.
+// net/http clears it after each request.
+type deadlineWriter struct {
+	http.ResponseWriter
+	d     time.Duration
+	armed bool
+}
+
+func (w *deadlineWriter) arm() {
+	if !w.armed {
+		w.armed = true
+		_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(w.d))
+	}
+}
+
+func (w *deadlineWriter) WriteHeader(code int) {
+	w.arm()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	w.arm()
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *deadlineWriter) Flush() {
+	w.arm()
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (w *deadlineWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // httpConns counts the brain's open inbound connections (see brainServer).
 var httpConns atomic.Int64
