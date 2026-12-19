@@ -214,13 +214,14 @@ handoff label it **verified unchanged snapshot** and offer nothing to apply.
 An edit followed by a review still exports the earlier edits against the original
 revision. Review text is evidence to read, not an automated approval gate.
 
-Captain reads a passing task's `answer.txt` whole, up to 8,192 bytes. The pilot
-writes the worker's last text there in UTF-8. A longer answer keeps its last
-bytes within that limit, cut on a character boundary, after a first line such
-as `[cut 1234 bytes]`. A task whose answer is missing, unreadable or longer
-fails instead of landing without it. The error gives the answer's size, the
-limit and the path of the file, which stays in the failed task's kept state
-directory.
+Captain reads a passing task's `answer.txt` whole, up to 8,192 bytes. The task
+pilot writes the worker's last text there in UTF-8. A longer answer keeps its
+last bytes within that limit, cut on a character boundary, after a first line
+such as `[cut 1234 bytes]`. A task whose answer is missing, unreadable or longer
+fails instead of landing without it. For an answer that is too long the error
+gives its size, the limit and the file's path; otherwise it gives the read error
+and the task's record folder, which is kept. An attached turn's answer is not
+cut, and fails the turn the same way.
 
 ## Tool inputs and prompts, exactly
 
