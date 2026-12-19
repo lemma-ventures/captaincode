@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 import sandbox_worker
 from profiles import endpoint, profile
+from response import committed_spend
 
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}")
 # OpenCode's own tools an attached worker is offered: bash works on what the
@@ -220,9 +221,21 @@ def token_in(token, data):
 
 
 def shield_usage(audit, sandbox_id):
-    """Requests Shield forwarded for this sandbox, and what they settled at.
-    It counts this sandbox's audit rows; it does not pair each response with
-    its reservation, so it is a summary for the operator, not a bill."""
+    """What Shield forwarded for this sandbox and what it cost, from this
+    sandbox's audit rows. Charges and commitments are kept apart:
+
+    charged_usd is what priced responses cost: the provider's usage.cost, or on
+    an Anthropic lane Shield's price for the provider's token counts
+    (cost_source "list_price"). charged_by_source says which. The charge is the
+    whole bill only when priced_responses equals requests.
+
+    committed_usd is what a capped Shield holds against its cap: each request at
+    its bill once a priced response settled it, else at its whole reservation.
+    It is an upper bound, never a bill. None when Shield has no cap, or when its
+    reservations do not add up.
+
+    A blocked delivery's row keeps the settled amount but not the price behind
+    it, so its response counts as unpriced."""
     if not audit or not sandbox_id:
         return None
     try:
@@ -230,10 +243,27 @@ def shield_usage(audit, sandbox_id):
     except (OSError, ValueError):
         return None
     mine = [row for row in rows if isinstance(row, dict) and row.get("sandbox_id") == sandbox_id]
+    responses = [row for row in mine if row.get("phase") == "response"]
+    priced = [row["usage"] for row in responses if isinstance(row.get("usage"), dict)
+              and type(row["usage"].get("cost")) in (int, float) and 0 <= row["usage"]["cost"] < 1000]
+    by_source = {}
+    for usage in priced:
+        source = usage.get("cost_source") if isinstance(usage.get("cost_source"), str) else "provider"
+        by_source[source] = by_source.get(source, 0) + usage["cost"]
+    committed = None
+    if any("reservation" in row for row in mine):
+        try:
+            committed = round(committed_spend(mine)[0], 6)
+        except (ValueError, TypeError):
+            committed = None
     return {"requests": sum(1 for row in mine if "phase" not in row),
             "refused": sum(1 for row in mine if row.get("phase") in ("request_limit", "budget_refused")),
-            "settled_usd": round(sum(row.get("settled_usd", 0) for row in mine
-                                     if row.get("phase") in ("response", "response_blocked")), 6)}
+            "responses": len(responses),
+            "blocked": sum(1 for row in mine if row.get("phase") == "response_blocked"),
+            "priced_responses": len(priced),
+            "charged_usd": round(sum(by_source.values()), 6),
+            "charged_by_source": {source: round(usd, 6) for source, usd in by_source.items()},
+            "committed_usd": committed}
 
 
 def run(args, environ, cli="openshell"):

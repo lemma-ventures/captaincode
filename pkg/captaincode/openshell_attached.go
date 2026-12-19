@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -30,29 +32,77 @@ func OpenShellAttached() bool {
 }
 
 type openShellAttachedReport struct {
-	Verdict   string  `json:"verdict"`
-	Error     string  `json:"error"`
-	Cleanup   string  `json:"cleanup"`
-	Sandbox   string  `json:"sandbox"`
-	Profile   string  `json:"profile"`
-	MCPURL    string  `json:"mcp_url"`
-	Waiver    string  `json:"waiver"`
-	Seconds   float64 `json:"seconds"`
-	TimedOut  bool    `json:"timed_out"`
-	Checked   bool    `json:"policy_checked"`
-	TokenRead bool    `json:"token_readable_by_agent"`
-	Shield    *struct {
-		Requests   int     `json:"requests"`
-		Refused    int     `json:"refused"`
-		SettledUSD float64 `json:"settled_usd"`
-	} `json:"shield"`
-	Worker *struct {
+	Verdict   string          `json:"verdict"`
+	Error     string          `json:"error"`
+	Cleanup   string          `json:"cleanup"`
+	Sandbox   string          `json:"sandbox"`
+	Profile   string          `json:"profile"`
+	MCPURL    string          `json:"mcp_url"`
+	Waiver    string          `json:"waiver"`
+	Seconds   float64         `json:"seconds"`
+	TimedOut  bool            `json:"timed_out"`
+	Checked   bool            `json:"policy_checked"`
+	TokenRead bool            `json:"token_readable_by_agent"`
+	Shield    *attachedShield `json:"shield"`
+	Worker    *struct {
 		Usage struct {
 			Steps     int            `json:"steps"`
 			ToolCalls map[string]int `json:"tool_calls"`
 			CostUSD   float64        `json:"cost_usd"`
 		} `json:"usage"`
 	} `json:"worker"`
+}
+
+// attachedShield is attached.py's account of the sandbox's rows in Shield's
+// audit. ChargedUSD is what priced responses cost, by source: "provider" for
+// the provider's usage.cost, "list_price" for Shield's price of an Anthropic
+// reply's token counts. CommittedUSD is what a capped Shield holds against its
+// cap, kept reservations included: an upper bound, not a bill. It is nil when
+// Shield has no cap.
+type attachedShield struct {
+	Requests        int                `json:"requests"`
+	Refused         int                `json:"refused"`
+	PricedResponses int                `json:"priced_responses"`
+	ChargedUSD      float64            `json:"charged_usd"`
+	ChargedBySource map[string]float64 `json:"charged_by_source"`
+	CommittedUSD    *float64           `json:"committed_usd"`
+}
+
+// cost puts the Shield account on res the way the pilot's runner does: the
+// charge is the bill only when every forwarded request was priced; otherwise
+// a capped Shield's commitment is charged as an estimate, and an uncapped one
+// leaves the cost unknown.
+func (s *attachedShield) cost(res *Result) {
+	switch {
+	case s == nil:
+	case s.Requests > 0 && s.PricedResponses == s.Requests:
+		res.CostUSD = s.ChargedUSD
+		res.CostSource = "shield:" + strings.Join(slices.Sorted(maps.Keys(s.ChargedBySource)), "+")
+	case s.CommittedUSD != nil && *s.CommittedUSD > 0:
+		res.CostCommitted = *s.CommittedUSD
+	}
+}
+
+func (s *attachedShield) summary() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Shield: %d model requests, %d refused, %d priced: $%.4f charged", s.Requests, s.Refused, s.PricedResponses, s.ChargedUSD)
+	sources := slices.Sorted(maps.Keys(s.ChargedBySource))
+	if len(sources) == 1 {
+		fmt.Fprintf(&b, " (%s)", sources[0])
+	} else if len(sources) > 1 {
+		parts := make([]string, len(sources))
+		for i, source := range sources {
+			parts[i] = fmt.Sprintf("%s $%.4f", source, s.ChargedBySource[source])
+		}
+		fmt.Fprintf(&b, " (%s)", strings.Join(parts, ", "))
+	}
+	if unpriced := s.Requests - s.PricedResponses; unpriced > 0 {
+		fmt.Fprintf(&b, "; %d unpriced", unpriced)
+	}
+	if s.CommittedUSD != nil {
+		fmt.Fprintf(&b, "; $%.4f committed against its cap", *s.CommittedUSD)
+	}
+	return b.String()
 }
 
 // SandboxLeftError names a sandbox the gateway did not confirm deleted. The
@@ -132,9 +182,7 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 	if err != nil {
 		return res, fmt.Errorf("openshell: attached run left no readable report (%v): %w; log %s", runErr, err, state)
 	}
-	if report.Shield != nil {
-		res.CostUSD = report.Shield.SettledUSD
-	}
+	report.Shield.cost(&res)
 	answerFile := filepath.Join(state, "answer.txt")
 	answer, answerErr := readOpenShellFile(answerFile, openShellAnswerLimit)
 	if answerErr == nil {
@@ -188,7 +236,7 @@ func attachedSummary(r openShellAttachedReport, state string) string {
 		b.WriteString("\nthe agent could read the MCP token (OpenCode has bash): revoke it now")
 	}
 	if r.Shield != nil {
-		fmt.Fprintf(&b, "\nShield: %d model requests, %d refused, $%.4f settled", r.Shield.Requests, r.Shield.Refused, r.Shield.SettledUSD)
+		b.WriteString("\n" + r.Shield.summary())
 	} else {
 		b.WriteString("\nShield: no audit read (set CAPTAIN_OPENSHELL_SHIELD_AUDIT)")
 	}

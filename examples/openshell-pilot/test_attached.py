@@ -524,14 +524,64 @@ class AttachedTests(unittest.TestCase):
         self.assertEqual(seen, ["delete"])
         self.assertEqual(report["cleanup"], "deleted")
 
-    def test_shield_usage_counts_only_this_sandbox(self):
+    def shield_usage(self, rows, sandbox="sb-1"):
         audit = self.root / "audit.jsonl"
-        rows = [{"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response", "settled_usd": 0.01},
-                {"sandbox_id": "sb-2"}, {"sandbox_id": "sb-2", "phase": "response", "settled_usd": 5},
-                {"sandbox_id": "sb-1", "phase": "request_limit"}]
         audit.write_text("".join(json.dumps(row) + "\n" for row in rows))
-        self.assertEqual(attached.shield_usage(str(audit), "sb-1"), {"requests": 1, "refused": 1, "settled_usd": 0.01})
+        return attached.shield_usage(str(audit), sandbox)
 
+    def test_shield_usage_counts_only_this_sandbox(self):
+        rows = [{"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response", "usage": {"cost": 0.01}},
+                {"sandbox_id": "sb-2"}, {"sandbox_id": "sb-2", "phase": "response", "usage": {"cost": 5}},
+                {"sandbox_id": "sb-1", "phase": "request_limit"}]
+        self.assertEqual(self.shield_usage(rows), {
+            "requests": 1, "refused": 1, "responses": 1, "blocked": 0, "priced_responses": 1,
+            "charged_usd": 0.01, "charged_by_source": {"provider": 0.01}, "committed_usd": None})
+
+    def test_an_uncapped_shield_reports_the_providers_charge(self):
+        # Without a cap Shield settles nothing: the bill is in usage.cost alone.
+        usage = self.shield_usage([{"sandbox_id": "sb-1"},
+                                   {"sandbox_id": "sb-1", "phase": "response", "usage": {"cost": 0.0123}}])
+        self.assertEqual((usage["charged_usd"], usage["priced_responses"], usage["committed_usd"]), (0.0123, 1, None))
+
+    def test_a_kept_reservation_is_committed_not_charged(self):
+        # A capped Shield keeps the whole reservation of a reply it cannot price.
+        rows = [{"sandbox_id": "sb-1", "reservation": "r1", "reserved_usd": 0.5},
+                {"sandbox_id": "sb-1", "phase": "response", "reservation": "r1", "settled_usd": 0.5,
+                 "usage": {"unpriced": "speed"}},
+                {"sandbox_id": "sb-1", "reservation": "r2", "reserved_usd": 0.4},
+                {"sandbox_id": "sb-1", "phase": "response", "reservation": "r2", "settled_usd": 0.02,
+                 "usage": {"cost": 0.02, "cost_source": "list_price"}},
+                # Forwarded, never answered: its reservation stays committed.
+                {"sandbox_id": "sb-1", "reservation": "r3", "reserved_usd": 0.3}]
+        usage = self.shield_usage(rows)
+        self.assertEqual(usage["requests"], 3)
+        self.assertEqual(usage["priced_responses"], 1)
+        self.assertEqual(usage["charged_usd"], 0.02)
+        self.assertEqual(usage["charged_by_source"], {"list_price": 0.02})
+        self.assertEqual(usage["committed_usd"], 0.82)
+
+    def test_a_blocked_delivery_is_not_a_priced_charge(self):
+        # A blocked row keeps settled_usd without the usage that priced it.
+        rows = [{"sandbox_id": "sb-1", "reservation": "r1", "reserved_usd": 0.5},
+                {"sandbox_id": "sb-1", "phase": "response_blocked", "reservation": "r1", "settled_usd": 0.01}]
+        usage = self.shield_usage(rows)
+        self.assertEqual((usage["blocked"], usage["priced_responses"], usage["charged_usd"], usage["committed_usd"]),
+                         (1, 0, 0, 0.01))
+
+    def test_charges_keep_their_source(self):
+        rows = [{"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response", "usage": {"cost": 0.25}},
+                {"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response",
+                                         "usage": {"cost": 0.125, "cost_source": "list_price"}},
+                # Not a price: neither counted nor allowed to break the report.
+                {"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response", "usage": {"cost": True}},
+                {"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response", "usage": {"cost": -1}}]
+        usage = self.shield_usage(rows)
+        self.assertEqual(usage["charged_by_source"], {"provider": 0.25, "list_price": 0.125})
+        self.assertEqual((usage["requests"], usage["priced_responses"], usage["charged_usd"]), (4, 2, 0.375))
+
+    def test_an_audit_that_does_not_add_up_reports_no_commitment(self):
+        rows = [{"sandbox_id": "sb-1", "phase": "response", "reservation": "r9", "settled_usd": 0.1}]
+        self.assertIsNone(self.shield_usage(rows)["committed_usd"])
 
 if __name__ == "__main__":
     unittest.main()

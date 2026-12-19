@@ -691,7 +691,7 @@ task first, bind cancellation to the controller and keep the verified export.
 | `CAPTAIN_OPENSHELL_MCP_URL` | required with `ATTACH` | `https://host[:port]/path` of the MCP server; plain `http` only for a server on this machine |
 | `CAPTAIN_OPENSHELL_MCP_TOOLS` | required with `ATTACH` | Comma-separated MCP tools the worker may call, named with `a-z`, `0-9` and `_` only. A run that calls none of them fails: OpenCode can drop the MCP server, for example when its tool list fails, and still answer without the data. The calls are counted in the worker's own transcript, and a call that returned an error counts too, so this catches a dropped server, not a forged answer. The independent record is the MCP server's own log |
 | `CAPTAIN_OPENSHELL_MCP_TOKEN_FILE` | required with `ATTACH` | File of yours, mode 0600, holding the MCP bearer token. The token reaches the worker on stdin only; Captain passes the path, never the value |
-| `CAPTAIN_OPENSHELL_SHIELD_AUDIT` | unset | The running Shield's audit file; when set, the answer reports the requests Shield forwarded for the sandbox and what they settled at |
+| `CAPTAIN_OPENSHELL_SHIELD_AUDIT` | unset | The running Shield's audit file. When set, the answer reports the requests Shield forwarded for the sandbox, what the priced ones were charged and by whom, and, behind a capped Shield, what it committed against its cap. The ledger charges the bill only when every request was priced, else the committed amount as an estimate ([RUN_RECORDS.md](RUN_RECORDS.md#openshell-exports)). Unset, the turn's cost is unknown |
 
 There is no default verification command. JSON preserves spaces, commas and
 quoting inside arguments. An operator who explicitly supplies a no-op check

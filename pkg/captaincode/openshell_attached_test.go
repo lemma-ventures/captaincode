@@ -24,6 +24,15 @@ state = Path(args[args.index("--state") + 1])
 (state / "env.json").write_text(json.dumps(dict(os.environ)))
 prompt = Path(args[args.index("--prompt-file") + 1]).read_text()
 mode = os.environ.get("CAPTAIN_OPENSHELL_PROFILE", "")
+SHIELDS = {
+    # A capped Shield that could not price a reply kept its reservation.
+    "kept-reservation": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
+                         "charged_by_source": {"provider": 0.01}, "committed_usd": 0.51},
+    "list-price": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0.03,
+                   "charged_by_source": {"provider": 0.01, "list_price": 0.02}, "committed_usd": 0.03},
+    "unpriced": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
+                 "charged_by_source": {"provider": 0.01}, "committed_usd": None},
+}
 if mode == "no-report":
     sys.exit(2)
 if mode == "no-sandbox":
@@ -33,7 +42,8 @@ report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refu
           "cleanup": "delete not confirmed" if mode == "leak" else "deleted", "sandbox": "cc-mcp-1",
           "profile": mode, "mcp_url": "https://data.example.org:443/mcp", "seconds": 42.0,
           "waiver": "attached mode is not qualified; run under the demo waiver", "token_readable_by_agent": True,
-          "shield": {"requests": 7, "refused": 0, "settled_usd": 0.0123},
+          "shield": SHIELDS.get(mode, {"requests": 7, "refused": 0, "priced_responses": 7, "charged_usd": 0.0123,
+                                       "charged_by_source": {"provider": 0.0123}, "committed_usd": None}),
           "worker": {"usage": {"steps": 3, "tool_calls": {"captain-mcp_get_item": 1}}}}
 (state / "attached.json").write_text(json.dumps(report))
 if mode != "no-answer":
@@ -117,7 +127,7 @@ func TestAttachedOpenShellAnswersWithStatisticsAndNoExport(t *testing.T) {
 	assert.Nil(t, res.Export)
 	assert.InDelta(t, 0.0123, res.CostUSD, 1e-9)
 	assert.True(t, strings.HasPrefix(res.Text, "summary of: summarise the report"), res.Text)
-	for _, want := range []string{"Shield: 7 model requests, 0 refused, $0.0123 settled", "sandbox cc-mcp-1: deleted",
+	for _, want := range []string{"Shield: 7 model requests, 0 refused, 7 priced: $0.0123 charged (provider)", "sandbox cc-mcp-1: deleted",
 		"waiver: attached mode is not qualified", "https://data.example.org:443/mcp", "captain-mcp_get_item:1", "revoke it now", "sandbox saw this message only"} {
 		assert.Contains(t, res.Text, want)
 	}
@@ -147,6 +157,35 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 				assert.NotContains(t, err.Error(), "not confirmed deleted")
 			}
 			assert.Nil(t, res.Export)
+		})
+	}
+}
+
+// A bill is measured only when every request Shield forwarded was priced. A
+// capped Shield's commitment, which counts kept reservations, is charged as an
+// estimate, never as a bill. Each keeps its source in the ledger row.
+func TestAttachedOpenShellKeepsChargesApartFromCommitments(t *testing.T) {
+	for _, tc := range []struct {
+		profile, source, summary string
+		cost, committed          float64
+		status                   UsageStatus
+	}{
+		{"kimi-pro-fireworks", "shield:provider", "$0.0123 charged (provider)", 0.0123, 0, UsageMeasured},
+		{"list-price", "shield:list_price+provider", "$0.0300 charged (list_price $0.0200, provider $0.0100)", 0.03, 0, UsageMeasured},
+		{"kept-reservation", "shield-committed", "$0.5100 committed against its cap", 0, 0.51, UsageEstimated},
+		{"unpriced", "", "1 unpriced", 0, 0, UsageUnknown},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			attachedEnv(t, tc.profile)
+			res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+			require.NoError(t, err)
+			assert.InDelta(t, tc.cost, res.CostUSD, 1e-9)
+			assert.InDelta(t, tc.committed, res.CostCommitted, 1e-9)
+			assert.Contains(t, res.Text, tc.summary)
+			usage := OpenShellUsage(res)
+			assert.Equal(t, tc.status, usage.CostStatus)
+			assert.Equal(t, tc.source, usage.PriceSource)
+			assert.InDelta(t, tc.cost+tc.committed, usage.CostUSD, 1e-9)
 		})
 	}
 }
