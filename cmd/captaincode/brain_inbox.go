@@ -679,6 +679,8 @@ func judgeLocalModels() []string {
 
 const judgeLocalSystem = "No tools. Reply with the JSON the instructions ask for and nothing else."
 
+var localJudgeCallTimeout = 60 * time.Second
+
 // runLocalJudge asks one local model; ok is false when it could not answer.
 func (b *brain) runLocalJudge(model, message string) (captaincode.JudgeVerdict, bool) {
 	if b.judgeFn != nil {
@@ -706,7 +708,7 @@ func (b *brain) runLocalJudge(model, message string) (captaincode.JudgeVerdict, 
 			break
 		}
 		key := captaincode.NewJudgeNonce()
-		ctx, cancel := context.WithTimeout(parent, 60*time.Second)
+		ctx, cancel := context.WithTimeout(parent, localJudgeCallTimeout)
 		res, err := c.CompleteJSON(ctx, judgeLocalSystem, captaincode.JudgePrompt(message, captaincode.NewJudgeNonce(), key), 1024)
 		cancel()
 		captaincode.LogSmallCall("judge", res, err)

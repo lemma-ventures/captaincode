@@ -149,7 +149,12 @@ What the brain does (`brain_inbox.go`, `pkg/captaincode/injection.go`,
   run. No model is called for this first pass.
 - **Judge panel.** What the patterns pass, or only flag, is read by models
   before the TUI gets it (`pkg/captaincode/injection_judge.go`): two judges
-  from different families run locally by default (GPT-OSS and Qwen).
+  from different families run locally by default. Ollama serves `gpt-oss:20b`
+  (about 14 GB) and `qwen3.6:35b-a3b-nvfp4` (about 23 GB, MLX on Apple silicon).
+  The local panel asks both judges concurrently about one message at a time.
+  On other hardware, select compatible installed tags with `CAPTAIN_INBOX_JUDGE_LOCAL`.
+  Until a configured judge answers, sent prompts and hub references that need
+  screening stay held in `captain inbox` with “no screening model answered”.
   Each judge sees the message fenced between markers built
   from a random nonce, has no tools, and must answer a fixed JSON verdict
   that echoes a **known-answer key** given only in its instructions. A
@@ -163,7 +168,7 @@ What the brain does (`brain_inbox.go`, `pkg/captaincode/injection.go`,
   (usually discussed, not commanded) is decided the same way.
   `CAPTAIN_INBOX_JUDGE_LOCAL` selects local Ollama tags. Local failures
   never trigger hosted calls. Explicitly setting `CAPTAIN_INBOX_JUDGE_LEG`
-  or `CAPTAIN_INBOX_JUDGE_LEGS` without local tags opts into hosted screening.
+  or `CAPTAIN_INBOX_JUDGE_LEGS` without local tags opts into hosted screening, which can process messages concurrently.
   `CAPTAIN_INBOX_JUDGE=0` disables screening by models. In that case every
   delivered sent prompt says "not screened by a model". The panel runs in
   the background, so `captain send` returns at once.

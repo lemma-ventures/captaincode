@@ -45,6 +45,15 @@ export function inboxDisplay(text: string): string {
     `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
 }
 
+export function inboxHoldReason(kinds: string[]): string {
+  const reasons: string[] = []
+  if (kinds.includes("inbox closed")) reasons.push("this folder's inbox is closed")
+  if (kinds.includes("screening unavailable")) reasons.push("no screening model answered")
+  const findings = kinds.filter(k => k !== "inbox closed" && k !== "screening unavailable")
+  if (findings.length) reasons.push(`possible prompt injection (${findings.join(", ")})`)
+  return reasons.length ? reasons.join(". ") : "message held for review"
+}
+
 export function inboxDetails(item: HeldMessage): string {
   return inboxDisplay([
     `From: ${item.origin || item.from || "unnamed sender"}`,
