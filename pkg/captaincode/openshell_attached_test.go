@@ -60,6 +60,9 @@ report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refu
 (state / "attached.json").write_text(json.dumps(report))
 if mode == "blank-answer":
     (state / "answer.txt").write_text(" \n\t\n")
+elif mode == "answer-link":
+    (state / "big.txt").write_text("x" * 8193)
+    (state / "answer.txt").symlink_to(state / "big.txt")
 elif mode != "no-answer":
     (state / "answer.txt").write_text("x" * int(mode[7:]) if mode.startswith("answer-") else "summary of: " + prompt)
 sys.exit(0 if report["verdict"] == "pass" and mode != "exits-1" else 1)
@@ -237,6 +240,15 @@ func TestAttachedOpenShellDeliversTheAnswerOrFails(t *testing.T) {
 	assert.ErrorContains(t, err, answers[0])
 	assert.NotContains(t, res.Text, "xxxx", "a partial answer was delivered")
 	assert.Contains(t, res.Text, "sandbox cc-mcp-1: deleted")
+}
+
+// A symlinked answer.txt is refused unread, whatever it points at, so the
+// error must not report the size of the file behind the link.
+func TestAttachedOpenShellSymlinkedAnswerIsUnreadable(t *testing.T) {
+	attachedEnv(t, "answer-link")
+	_, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.ErrorContains(t, err, "openshell: the attached run passed but its answer could not be read (")
+	assert.NotContains(t, err.Error(), "8193 bytes", "the size behind the link is not the answer's")
 }
 
 // A stopped or timed-out turn whose sandbox is still there must say so: the

@@ -934,6 +934,22 @@ func openRegular(file string) (*os.File, error) {
 	return f, nil
 }
 
+// openShellFileSize is the size of a file readOpenShellFile would open, or
+// -1 for one it refuses, such as a symlink: the size behind a link is not the
+// file's own.
+func openShellFileSize(file string) int64 {
+	f, err := openRegular(file)
+	if err != nil {
+		return -1
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return -1
+	}
+	return info.Size()
+}
+
 // readOpenShellFile reads at most limit bytes of a regular file, and fails
 // rather than truncate.
 func readOpenShellFile(file string, limit int64) ([]byte, error) {
@@ -1100,9 +1116,9 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 // taskAnswerError says why a passing task's answer was not delivered and
 // where it is.
 func taskAnswerError(file string, err error) error {
-	if info, statErr := os.Stat(file); statErr == nil && info.Mode().IsRegular() && info.Size() > openShellAnswerLimit {
+	if size := openShellFileSize(file); size > openShellAnswerLimit {
 		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a task, and was not delivered; read it in %s",
-			info.Size(), openShellAnswerLimit, file)
+			size, openShellAnswerLimit, file)
 	}
 	return fmt.Errorf("openshell: the task passed but its answer could not be read (%v); record %s", err, filepath.Dir(file))
 }

@@ -245,9 +245,9 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 // attachedAnswerError says why a passing turn's answer was not delivered and
 // where it is.
 func attachedAnswerError(file string, err error) error {
-	if info, statErr := os.Stat(file); statErr == nil && info.Mode().IsRegular() && info.Size() > openShellAnswerLimit {
+	if size := openShellFileSize(file); size > openShellAnswerLimit {
 		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a turn, and was not delivered; read it in %s",
-			info.Size(), openShellAnswerLimit, file)
+			size, openShellAnswerLimit, file)
 	}
 	return fmt.Errorf("openshell: the attached run passed but its answer could not be read (%v); record %s", err, filepath.Dir(file))
 }

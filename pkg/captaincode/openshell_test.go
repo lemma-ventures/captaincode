@@ -362,8 +362,9 @@ func fakeOpenShellPilot(args []string) int {
 		Committed *float64 `json:"committed"`
 		Breach    bool     `json:"breach"`
 		// The worker's answer in place of the default, or none at all.
-		Answer   *string `json:"answer"`
-		NoAnswer bool    `json:"no_answer"`
+		Answer     *string `json:"answer"`
+		NoAnswer   bool    `json:"no_answer"`
+		AnswerLink bool    `json:"answer_link"` // answer.txt is a symlink to a file over the limit
 	}
 	instruction := spec.Prompt
 	// A director-planned worker's prompt carries its instruction as the
@@ -450,7 +451,11 @@ func fakeOpenShellPilot(args []string) int {
 	if do.Answer != nil {
 		answer = *do.Answer
 	}
-	if !do.NoAnswer {
+	switch {
+	case do.AnswerLink:
+		os.WriteFile(filepath.Join(state, "big.txt"), []byte(strings.Repeat("x", openShellAnswerLimit+1)), 0o600)
+		os.Symlink(filepath.Join(state, "big.txt"), filepath.Join(state, "answer.txt"))
+	case !do.NoAnswer:
 		os.WriteFile(filepath.Join(state, "answer.txt"), []byte(answer), 0o600)
 	}
 	os.WriteFile(filepath.Join(state, "recovery-verify.log"), []byte("OK\n"), 0o600)
@@ -674,6 +679,21 @@ func TestOpenShellAnswerAtTheByteLimit(t *testing.T) {
 	assert.Contains(t, run.Tasks[2].Error, "; record "+run.Tasks[2].State)
 
 	assert.Equal(t, []string{"a.txt"}, run.Integrated.ChangedFiles, "only the delivered task lands")
+}
+
+// A symlinked answer.txt is refused unread, whatever it points at, so the
+// error must not report the size of the file behind the link.
+func TestOpenShellSymlinkedAnswerIsUnreadable(t *testing.T) {
+	r := newFakeOpenShell(t)
+	run, err := r.RunTeam(context.Background(), OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("t1", "cerebras", `{"write":{"a.txt":"a1\n"},"answer_link":true}`, "a", "a.txt"),
+		fakeOpenShellTask("t2", "cerebras", `{"write":{"b.txt":"b2\n"}}`, "b", "b.txt"), // a run needs one landed task
+	}})
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 2)
+	assert.Equal(t, OpenShellFailed, run.Tasks[0].Outcome)
+	assert.Contains(t, run.Tasks[0].Error, "openshell: the task passed but its answer could not be read (")
+	assert.NotContains(t, run.Tasks[0].Error, "8193 bytes", "the size behind the link is not the answer's")
 }
 
 func TestOpenShellRunRecordsProvenance(t *testing.T) {
