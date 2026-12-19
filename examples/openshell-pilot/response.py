@@ -75,8 +75,10 @@ TOKENS_ONLY_FIELDS = frozenset((
 TOKENS_ONLY_ROLES = {"system", "developer", "user", "assistant", "tool"}
 TOKENS_ONLY_MESSAGE = {"role", "content", "name", "reasoning", "reasoning_content", "tool_calls", "tool_call_id",
                        "cache_control"}
-# The keys each content part may have. An image passes only with its bytes in
-# the request: one the provider fetches from a URL or a file store is other work.
+# The keys each content part, in a message or a system prompt, may have. An
+# image passes only with its bytes in the request (source type "base64"): one the
+# provider fetches from a URL or a file store is other work, and so may be a
+# source type not known yet, even with the same keys.
 TOKENS_ONLY_PARTS = {
     "text": {"type", "text", "cache_control"},
     "image": {"type", "source", "cache_control"},
@@ -116,7 +118,7 @@ def tokens_only(body):
             return False
     if any(type(function) is not dict or not set(function) <= LEGACY_FUNCTION for function in functions):
         return False
-    if not parts_only(body.get("system"), {"text": TOKENS_ONLY_PARTS["text"]}):
+    if not parts_only(body.get("system"), TOKENS_ONLY_PARTS):
         return False
     for message in messages:
         if (type(message) is not dict or message.get("role") not in TOKENS_ONLY_ROLES

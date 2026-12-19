@@ -180,6 +180,8 @@ class TokensOnlyTests(unittest.TestCase):
                 ("image from a URL", {"messages": [{"role": "user", "content": [url_image]}]}),
                 ("image with more", {"messages": [{"role": "user", "content": [
                     {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "x", "url": "u"}}]}]}),
+                ("image of another source type", {"messages": [{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "url", "media_type": "image/png", "data": "https://example.com"}}]}]}),
                 ("document", {"messages": [{"role": "user", "content": [document]}]}),
                 ("document in a tool result", {"messages": [{"role": "user", "content": [
                     {"type": "tool_result", "tool_use_id": "t", "content": [document]}]}]}),
