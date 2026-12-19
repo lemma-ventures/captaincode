@@ -135,7 +135,9 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 	if report.Shield != nil {
 		res.CostUSD = report.Shield.SettledUSD
 	}
-	if answer, err := readOpenShellFile(filepath.Join(state, "answer.txt"), openShellAnswerLimit); err == nil {
+	answerFile := filepath.Join(state, "answer.txt")
+	answer, answerErr := readOpenShellFile(answerFile, openShellAnswerLimit)
+	if answerErr == nil {
 		res.Text = strings.TrimSpace(string(answer))
 	}
 	res.Text = strings.TrimSpace(res.Text + "\n\n" + attachedSummary(report, state))
@@ -147,6 +149,10 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 		ended = fmt.Errorf("openshell: attached run reached its time limit: %w\n%s", context.DeadlineExceeded, attachedSummary(report, state))
 	case report.Verdict != "pass":
 		ended = fmt.Errorf("openshell: attached run failed: %s\n%s", report.Error, attachedSummary(report, state))
+	case answerErr != nil:
+		// A passing turn without its answer is not a success. The answer is
+		// neither cut, which could drop what matters, nor lost: the file stays.
+		ended = attachedAnswerError(answerFile, answerErr)
 	}
 	if report.Sandbox != "" && report.Cleanup != "deleted" {
 		return res, errors.Join(&SandboxLeftError{Sandbox: report.Sandbox, Record: state}, ended)
@@ -155,6 +161,16 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 		ended = fmt.Errorf("openshell: attached run failed: %w; record %s", runErr, state)
 	}
 	return res, ended
+}
+
+// attachedAnswerError says why a passing turn's answer was not delivered and
+// where it is.
+func attachedAnswerError(file string, err error) error {
+	if info, statErr := os.Stat(file); statErr == nil && info.Mode().IsRegular() && info.Size() > openShellAnswerLimit {
+		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a turn, and was not delivered; read it in %s",
+			info.Size(), openShellAnswerLimit, file)
+	}
+	return fmt.Errorf("openshell: the attached run passed but its answer could not be read (%v); record %s", err, filepath.Dir(file))
 }
 
 // attachedSummary is the statistics line under the answer: what ran, where,

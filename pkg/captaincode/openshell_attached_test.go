@@ -36,7 +36,8 @@ report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refu
           "shield": {"requests": 7, "refused": 0, "settled_usd": 0.0123},
           "worker": {"usage": {"steps": 3, "tool_calls": {"captain-mcp_get_item": 1}}}}
 (state / "attached.json").write_text(json.dumps(report))
-(state / "answer.txt").write_text("summary of: " + prompt)
+if mode != "no-answer":
+    (state / "answer.txt").write_text("x" * int(mode[7:]) if mode.startswith("answer-") else "summary of: " + prompt)
 sys.exit(0 if report["verdict"] == "pass" and mode != "exits-1" else 1)
 `
 
@@ -136,6 +137,7 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 		{"leak", "sandbox cc-mcp-1 was not confirmed deleted"},
 		{"no-sandbox", "no tools named"}, // a refused setting, not a lost sandbox
 		{"no-report", "no readable report"},
+		{"no-answer", "its answer could not be read"}, // its report says pass
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
 			attachedEnv(t, tc.profile)
@@ -147,6 +149,28 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 			assert.Nil(t, res.Export)
 		})
 	}
+}
+
+// A passing run delivers its whole answer, up to openShellAnswerLimit bytes.
+// A longer one is not cut and not dropped: the turn fails and names the file
+// that holds it.
+func TestAttachedOpenShellDeliversTheAnswerOrFails(t *testing.T) {
+	attachedEnv(t, "answer-8192")
+	res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(res.Text, strings.Repeat("x", 8192)+"\n\nOpenShell (attached"), res.Text[:40])
+
+	home := attachedEnv(t, "answer-8193")
+	res, err = Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.Error(t, err, "a passing run whose answer was not delivered succeeded")
+	answers, globErr := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "answer.txt"))
+	require.NoError(t, globErr)
+	require.Len(t, answers, 1)
+	assert.ErrorContains(t, err, "8193 bytes")
+	assert.ErrorContains(t, err, "8192")
+	assert.ErrorContains(t, err, answers[0])
+	assert.NotContains(t, res.Text, "xxxx", "a partial answer was delivered")
+	assert.Contains(t, res.Text, "sandbox cc-mcp-1: deleted")
 }
 
 // A stopped or timed-out turn whose sandbox is still there must say so: the
