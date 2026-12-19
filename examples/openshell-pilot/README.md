@@ -548,10 +548,9 @@ Shield enforces the same share. Shield holds it request by request:
   the worker's own function tools, text, and images sent in the request. A
   plugin, a server tool, a file or URL part, a model variant such as `:online`,
   or any field not on that list keeps the reservation, and the request's audit
-  row says `tokens_only: false`.
-- On the `anthropic` lanes Shield prices
-  the reply's own token counts at the profile's list prices, with every cache
-  write at the one-hour rate. A reply keeps the whole reservation, and its audit
+  row says `tokens_only: false`. Anything else keeps the whole reservation.
+- On the `anthropic` lanes Shield prices the reply's own token counts at the
+  profile's list prices, with every cache write at the one-hour rate. A reply keeps the whole reservation, and its audit
   row says why, unless it names the pinned model on the standard tier and its
   usage holds only known keys: valid counts, no paid server tools, no extra
   iterations and cache writes that add up. Only the request fields listed in
@@ -705,6 +704,8 @@ JSON teams express the same contract with `"mode": "review"`, `"allowed": []`,
 `"baseline": "pass"` and no repair attempts. Shield, the denial checks, restart
 recovery and fresh-sandbox verification still run. Any exported edit is refused.
 Review findings are saved as `answer.txt`; passing checks is not a model approval.
+It holds at most 8,192 bytes of UTF-8: a longer answer keeps its end, cut on a
+character boundary, after a `[cut N bytes]` line.
 A review-only workflow keeps checksum-bound evidence and prints nothing to apply.
 
 The review qualification runs an edit followed by a review, checks identical

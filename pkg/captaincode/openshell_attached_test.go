@@ -44,6 +44,14 @@ SHIELDS = {
                           "charged_by_source": {"provider": 0.01}, "committed_usd": 2000},
     "unpriced": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
                  "charged_by_source": {"provider": 0.01}, "committed_usd": None},
+    # A capped gateway Shield refunded one request the provider turned away with HTTP 429.
+    "rate-limited": {"requests": 3, "refused": 0, "priced_responses": 3, "charged_usd": 0.03,
+                     "charged_by_source": {"provider": 0.01, "list_price": 0.02, "rate_limited": 0}, "committed_usd": 0.03},
+    "all-rate-limited": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0,
+                         "charged_by_source": {"rate_limited": 0}, "committed_usd": 0},
+    # Shield settles a refund at zero, so a refund with an amount is not Shield's.
+    "forged-refund": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0.02,
+                      "charged_by_source": {"provider": 0.01, "rate_limited": 0.01}, "committed_usd": None},
 }
 if mode == "no-report":
     sys.exit(2)
@@ -60,6 +68,9 @@ report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refu
 (state / "attached.json").write_text(json.dumps(report))
 if mode == "blank-answer":
     (state / "answer.txt").write_text(" \n\t\n")
+elif mode == "answer-link":
+    (state / "big.txt").write_text("x" * 8193)
+    (state / "answer.txt").symlink_to(state / "big.txt")
 elif mode != "no-answer":
     (state / "answer.txt").write_text("x" * int(mode[7:]) if mode.startswith("answer-") else "summary of: " + prompt)
 sys.exit(0 if report["verdict"] == "pass" and mode != "exits-1" else 1)
@@ -191,6 +202,12 @@ func TestAttachedOpenShellKeepsChargesApartFromCommitments(t *testing.T) {
 		{"list-price", "shield:list_price+provider", "$0.0300 charged (list_price $0.0200, provider $0.0100)", 0.03, 0, UsageMeasured},
 		{"kept-reservation", "shield-committed", "$0.5100 committed against its cap", 0, 0.51, UsageEstimated},
 		{"unpriced", "", "1 unpriced", 0, 0, UsageUnknown},
+		// A request Shield refunded after a 429 is priced at $0, under its own source.
+		{"rate-limited", "shield:list_price+provider+rate_limited",
+			"3 priced: $0.0300 charged (list_price $0.0200, provider $0.0100, rate_limited $0.0000)", 0.03, 0, UsageMeasured},
+		// Every request refunded is a $0 turn, which reads as unknown like any other.
+		{"all-rate-limited", "", "2 priced: $0.0000 charged (rate_limited)", 0, 0, UsageUnknown},
+		{"forged-refund", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
 		// attached.json is the pilot checkout's word: a source or amount Shield
 		// never writes makes the cost unknown, and reaches no record.
 		{"forged-source", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
@@ -232,11 +249,19 @@ func TestAttachedOpenShellDeliversTheAnswerOrFails(t *testing.T) {
 	answers, globErr := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "answer.txt"))
 	require.NoError(t, globErr)
 	require.Len(t, answers, 1)
-	assert.ErrorContains(t, err, "8193 bytes")
-	assert.ErrorContains(t, err, "8192")
+	assert.ErrorContains(t, err, "the answer is 8193 bytes, over the 8192-byte limit for a turn, and was not delivered; read it in ")
 	assert.ErrorContains(t, err, answers[0])
 	assert.NotContains(t, res.Text, "xxxx", "a partial answer was delivered")
 	assert.Contains(t, res.Text, "sandbox cc-mcp-1: deleted")
+}
+
+// A symlinked answer.txt is refused unread, whatever it points at, so the
+// error must not report the size of the file behind the link.
+func TestAttachedOpenShellSymlinkedAnswerIsUnreadable(t *testing.T) {
+	attachedEnv(t, "answer-link")
+	_, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.ErrorContains(t, err, "openshell: the attached run passed but its answer could not be read (")
+	assert.NotContains(t, err.Error(), "8193 bytes", "the size behind the link is not the answer's")
 }
 
 // A stopped or timed-out turn whose sandbox is still there must say so: the
