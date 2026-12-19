@@ -1080,7 +1080,7 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 		// A passing task without its answer is not a success. The answer is
 		// not cut here, which could drop what matters, nor lost: runTask keeps
 		// the state of a failed task, and the file with it.
-		return taskAnswerError(answerFile, err)
+		return openShellAnswerError(answerFile, err, "task", "the task")
 	}
 	res.answer = string(answer)
 	verifyLog, _ := readOpenShellFile(filepath.Join(state, "recovery-verify.log"), openShellFileLimit)
@@ -1113,14 +1113,15 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 	return nil
 }
 
-// taskAnswerError says why a passing task's answer was not delivered and
-// where it is.
-func taskAnswerError(file string, err error) error {
+// openShellAnswerError says why a passing task's or turn's answer was not
+// delivered and where it is. unit names what the limit is for ("task" or
+// "turn") and run names what passed ("the task", "the attached run").
+func openShellAnswerError(file string, err error, unit, run string) error {
 	if size := openShellFileSize(file); size > openShellAnswerLimit {
-		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a task, and was not delivered; read it in %s",
-			size, openShellAnswerLimit, file)
+		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a %s, and was not delivered; read it in %s",
+			size, openShellAnswerLimit, unit, file)
 	}
-	return fmt.Errorf("openshell: the task passed but its answer could not be read (%v); record %s", err, filepath.Dir(file))
+	return fmt.Errorf("openshell: %s passed but its answer could not be read (%v); record %s", run, err, filepath.Dir(file))
 }
 
 // checkOpenShellPatch returns the files a patch changes, sorted, when it holds

@@ -227,7 +227,7 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 	case answerErr != nil:
 		// A passing turn without its answer is not a success. The answer is
 		// neither cut, which could drop what matters, nor lost: the file stays.
-		ended = attachedAnswerError(answerFile, answerErr)
+		ended = openShellAnswerError(answerFile, answerErr, "turn", "the attached run")
 	case strings.TrimSpace(string(answer)) == "":
 		// OpenCode emitted no text, for example after one MCP call and
 		// nothing else. The summary alone is not an answer.
@@ -240,16 +240,6 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 		ended = fmt.Errorf("openshell: attached run failed: %w; record %s", runErr, state)
 	}
 	return res, ended
-}
-
-// attachedAnswerError says why a passing turn's answer was not delivered and
-// where it is.
-func attachedAnswerError(file string, err error) error {
-	if size := openShellFileSize(file); size > openShellAnswerLimit {
-		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a turn, and was not delivered; read it in %s",
-			size, openShellAnswerLimit, file)
-	}
-	return fmt.Errorf("openshell: the attached run passed but its answer could not be read (%v); record %s", err, filepath.Dir(file))
 }
 
 // attachedSummary is the statistics line under the answer: what ran, where,
