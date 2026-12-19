@@ -103,42 +103,20 @@ func ApplyBootstrap(brain EuclidBrain, edits []RegisterEdit) ([]string, error) {
 
 // isTemplateRegister reports whether a register still reads as its template.
 // Templates come from more than one place (the built-ins, the Euclid repo's
-// template dir), so this looks at content rather than bytes: a register is
-// filled once any bullet carries text past its label, any table row exists
-// past the header, or it holds a paragraph that no known template wrote. "-
-// What the project is:" and "(add the first…)" are placeholders; "- What the
-// project is: a billing engine" is content.
+// template dir), so this looks at content rather than bytes: a register is a
+// template while every heading, row, bullet and paragraph in it is one that a
+// known template ships. "- Active front:" is the builtin BRAIN's placeholder;
+// "- Active front: the ledger" is content.
 func isTemplateRegister(name, content string) bool {
-	for _, raw := range strings.Split(content, "\n") {
-		l := strings.TrimSpace(raw)
-		switch {
-		case strings.HasPrefix(l, "- "), l == "-":
-			if !isPlaceholderBullet(l) {
-				return false
-			}
-		case strings.HasPrefix(l, "|"):
-			if strings.HasPrefix(l, "|--") || strings.HasPrefix(l, "|-") || strings.Contains(strings.ToLower(l), "| area |") || strings.Contains(strings.ToLower(l), "| date |") {
-				continue
-			}
-			// The Euclid template's MAP ships rows that all point inside .euclid/
-			// itself. A MAP is filled once a row points at the repo's own code.
-			if name == "MAP.md" && strings.Contains(l, ".euclid") {
-				continue
-			}
-			return false
-		case strings.HasPrefix(l, "## ") && !strings.Contains(l, "(") && !strings.EqualFold(l, "## Current state") && !strings.EqualFold(l, "## Active guardrails") && !strings.EqualFold(l, "## Identity") && !strings.EqualFold(l, "## Doctrine"):
-			// a dated or named section a human/distiller added
-			return false
-		}
-	}
-	// Only prose a template is known to ship is a template's. A model may write
+	// Only what a template is known to ship is a template's. A model may write
 	// VISION as paragraphs: counted as a template, the next bootstrap appended
 	// the same document again (2026-12-17). A person may write an intro over
-	// the empty table, or name where code lives beside the search command: an
-	// empty table or the command's path said nothing about who wrote the rest.
-	known := templateParagraphs(name)
-	for _, p := range registerParagraphs(content) {
-		if !known[p] && !(name == "MAP.md" && p == mapSearchGuidance) {
+	// the empty table, a row about the repo's code that mentions .euclid, a
+	// bullet in parentheses or a heading of their own: none of these shapes
+	// says who wrote it.
+	known := templateBlocks(name)
+	for _, b := range registerBlocks(content) {
+		if !known[b] && !(name == "MAP.md" && b == mapSearchGuidance) {
 			return false
 		}
 	}
@@ -149,21 +127,14 @@ func isTemplateRegister(name, content string) bool {
 // engine's search, whether or not that template folder is in use.
 const mapSearchGuidance = "Search with `python3 .euclid/bin/search.py` before grep."
 
-// isPlaceholderBullet: "- What the project is:" and "- (add the first…)" wait
-// for content.
-func isPlaceholderBullet(l string) bool {
-	body := strings.TrimSpace(strings.TrimPrefix(l, "-"))
-	return body == "" || strings.HasSuffix(body, ":") || strings.HasPrefix(body, "(") || strings.HasPrefix(body, "[ ] (")
-}
-
-// registerParagraphs returns the prose of a register, each run of it with its
-// line breaks folded to spaces: not its headings, table rows, comments or
-// bullets. A line that continues a bullet belongs to it, except under a bare
-// label ("- Who it serves:"), where it is the answer.
-func registerParagraphs(content string) []string {
+// registerBlocks returns a register's headings, table rows, bullets and
+// paragraphs, each with its whitespace folded to single spaces; comments are
+// left out. A line that continues a bullet belongs to it.
+func registerBlocks(content string) []string {
 	var out []string
 	var cur []string
-	comment, bullet := false, false
+	comment := false
+	fold := func(l string) string { return strings.Join(strings.Fields(l), " ") }
 	end := func() {
 		if len(cur) > 0 {
 			out = append(out, strings.Join(cur, " "))
@@ -180,24 +151,23 @@ func registerParagraphs(content string) []string {
 		switch {
 		case l == "":
 			end()
-			bullet = false
 		case strings.HasPrefix(l, "|"), strings.HasPrefix(l, "#"):
 			end()
-			bullet = false
+			out = append(out, fold(l))
 		case strings.HasPrefix(l, "- "), l == "-":
 			end()
-			bullet = !strings.HasSuffix(l, ":")
-		case !bullet:
-			cur = append(cur, strings.Join(strings.Fields(l), " "))
+			cur = []string{fold(l)}
+		default:
+			cur = append(cur, fold(l))
 		}
 	}
 	end()
 	return out
 }
 
-// templateParagraphs is the prose Captain's own template for a register ships
-// with, and that of the template folder in use.
-func templateParagraphs(name string) map[string]bool {
+// templateBlocks is what Captain's own template for a register ships with,
+// and what the template folder in use ships with.
+func templateBlocks(name string) map[string]bool {
 	known := map[string]bool{}
 	for _, rel := range []string{name, "memory/" + name} {
 		texts := []string{builtinRegisters[rel]}
@@ -207,8 +177,8 @@ func templateParagraphs(name string) map[string]bool {
 			}
 		}
 		for _, text := range texts {
-			for _, p := range registerParagraphs(text) {
-				known[p] = true
+			for _, b := range registerBlocks(text) {
+				known[b] = true
 			}
 		}
 	}
