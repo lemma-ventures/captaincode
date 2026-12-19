@@ -128,7 +128,20 @@ func TestTemplateRegistersAreToldFromFilledOnes(t *testing.T) {
 		"the builtin re-indented":              {"BRAIN.md", strings.ReplaceAll(strings.ReplaceAll(brain, "- ", "  -  "), "\n", "  \n"), true},
 		"the builtin map and the search guide": {"MAP.md", mapb + "\n" + search, true},
 		"a comment":                            {"VISION.md", vision + "\n<!-- fill this in\nfrom the README -->\n", true},
+		"a one-line comment":                   {"VISION.md", vision + "\n<!-- fill this in -->\n", true},
+		"nothing but comments":                 {"VISION.md", "<!-- fill this in -->\n\n<!-- from\nthe README --> <!-- and the docs -->\n", true},
+		"a comment after a builtin label":      {"BRAIN.md", strings.Replace(brain, "- Active front:", "- Active front: <!-- what you are on -->", 1), true},
+		"a comment inside a builtin line":      {"VISION.md", strings.Replace(vision, "serves. Mirror", "serves. <!-- from the README --> Mirror", 1), true},
 		"an empty file":                        {"VISION.md", "", true},
+		// A line that began with a comment, or closed one, was skipped whole:
+		// what a person wrote after the comment on that line went unseen.
+		"text after a comment on its line":     {"VISION.md", vision + "\n<!-- note --> A billing engine for co-ops.\n", false},
+		"text after a long comment closes":     {"VISION.md", vision + "\n<!-- fill this in\nmore --> A billing engine for co-ops.\n", false},
+		"text before a comment on its line":    {"VISION.md", vision + "\nA billing engine for co-ops. <!-- note -->\n", false},
+		"text before a long comment opens":     {"VISION.md", vision + "\nA billing engine for co-ops. <!-- note\nmore -->\n", false},
+		"a comment in the middle of a line":    {"VISION.md", vision + "\nA billing <!-- note --> engine.\n", false},
+		"text between two comments":            {"VISION.md", vision + "\n<!-- one --> A billing engine. <!-- two -->\n", false},
+		"a bullet after a comment on its line": {"VISION.md", vision + "\n<!-- note --> - Bill every co-op.\n", false},
 		// The scaffold's empty table said nothing about whose intro sat above
 		// it: bootstrap appended to a MAP a person had begun.
 		"an intro of its own over the empty table": {"MAP.md", "# MAP - navigation surface\n\nPayments are implemented in billing/.\n\n| area | path | what lives there |\n|------|------|------------------|\n", false},

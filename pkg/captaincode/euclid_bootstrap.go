@@ -129,7 +129,8 @@ const mapSearchGuidance = "Search with `python3 .euclid/bin/search.py` before gr
 
 // registerBlocks returns a register's headings, table rows, bullets and
 // paragraphs, each with its whitespace folded to single spaces; comments are
-// left out. A line that continues a bullet belongs to it.
+// left out. A line that continues a bullet belongs to it. What a line shows
+// beside a comment is a block of its own: a person may write after "-->".
 func registerBlocks(content string) []string {
 	var out []string
 	var cur []string
@@ -142,11 +143,10 @@ func registerBlocks(content string) []string {
 		}
 	}
 	for _, raw := range strings.Split(content, "\n") {
-		l := strings.TrimSpace(raw)
-		if comment || strings.HasPrefix(l, "<!--") {
+		l, cut := uncommented(raw, &comment)
+		l = strings.TrimSpace(l)
+		if cut {
 			end()
-			comment = !strings.Contains(l, "-->")
-			continue
 		}
 		switch {
 		case l == "":
@@ -160,9 +160,37 @@ func registerBlocks(content string) []string {
 		default:
 			cur = append(cur, fold(l))
 		}
+		if cut {
+			end()
+		}
 	}
 	end()
 	return out
+}
+
+// uncommented returns what a line shows once its HTML comments are taken out,
+// and whether it held any of a comment. *comment says whether the line starts
+// inside one, and is left saying whether the next line does.
+func uncommented(line string, comment *bool) (string, bool) {
+	var shown []string
+	cut := false
+	for {
+		if *comment {
+			cut = true
+			i := strings.Index(line, "-->")
+			if i < 0 {
+				return strings.Join(shown, " "), cut
+			}
+			line, *comment = line[i+len("-->"):], false
+			continue
+		}
+		i := strings.Index(line, "<!--")
+		if i < 0 {
+			return strings.Join(append(shown, line), " "), cut
+		}
+		shown = append(shown, line[:i])
+		line, *comment, cut = line[i+len("<!--"):], true, true
+	}
 }
 
 // templateBlocks is what Captain's own template for a register ships with,
