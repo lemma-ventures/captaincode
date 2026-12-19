@@ -225,15 +225,16 @@ revision. Review text is evidence to read, not an automated approval gate.
 Captain reads a passing task's `answer.txt` whole, up to 8,192 bytes. The task
 pilot writes the worker's last text there in UTF-8. A longer answer keeps its
 last bytes within that limit, cut on a character boundary, after a first line
-such as `[cut 1234 bytes]`. A task whose answer is missing, unreadable or longer
-fails instead of landing without it. For an answer that is too long the error
-gives its size, the limit and the file's path; otherwise it gives the read error
-and the task's record folder, which is kept. A review whose answer is empty or
-only whitespace fails too, with its record folder: its findings are what it
-delivers. An edit whose worker wrote no report still lands, because its
-verified patch is what it delivers; if it meets a conflict, the director's
-brief says "(the worker wrote no report)". An attached turn's answer is not
-cut, and fails the turn the same way.
+such as `[cut 1234 bytes]`. A blank answer is written empty, without that line.
+A task whose answer is missing, unreadable or longer fails instead of landing
+without it. For an answer that is too long the error gives its size, the limit
+and the file's path; otherwise it gives the read error and the task's record
+folder, which is kept. A review whose answer is empty or only whitespace, after
+a `[cut N bytes]` line if it has one, fails too, with its record folder: its
+findings are what it delivers. An edit whose worker wrote no report still lands,
+because its verified patch is what it delivers; if it meets a conflict, the
+director's brief says "(the worker wrote no report)". An attached turn's answer
+is not cut, and fails the turn the same way.
 
 ## Tool inputs and prompts, exactly
 

@@ -1082,7 +1082,7 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 		// the state of a failed task, and the file with it.
 		return openShellAnswerError(answerFile, err, "task", "the task")
 	}
-	if t.Mode == "review" && strings.TrimSpace(string(answer)) == "" {
+	if t.Mode == "review" && openShellBlankAnswer(string(answer)) {
 		// A review's findings are its answer: a blank one delivered nothing.
 		// An edit delivers its verified patch, so it lands without a report.
 		return fmt.Errorf("openshell: the review passed but produced no answer; record %s", state)
@@ -1116,6 +1116,20 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 	m.RecordCheck(t.Verify, e.Verify.ExitCode, true, string(verifyLog))
 	res.Manifest, res.worktree = &m, wt
 	return nil
+}
+
+// openShellCutMarker is the first line task.py's answer_tail (CUT_MARKER)
+// writes over the tail of an answer it cut, exactly: a count of one or more
+// bytes, without leading zeros.
+var openShellCutMarker = regexp.MustCompile(`\A\[cut [1-9][0-9]* bytes\]\n`)
+
+// openShellBlankAnswer reports whether an answer holds no text besides
+// whitespace and the pilot's cut marker.
+func openShellBlankAnswer(answer string) bool {
+	if loc := openShellCutMarker.FindStringIndex(answer); loc != nil {
+		answer = answer[loc[1]:]
+	}
+	return strings.TrimSpace(answer) == ""
 }
 
 // openShellAnswerError says why a passing task's or turn's answer was not
@@ -1297,7 +1311,7 @@ func (r *OpenShellRunner) arbitrate(ctx context.Context, teamID string, group []
 			evidence += fmt.Sprintf("; %d worker attempt(s); inference %s", *rep.WorkerAttempts, rep.Inference)
 		}
 		report := res.answer
-		if strings.TrimSpace(report) == "" {
+		if openShellBlankAnswer(report) {
 			report = "(the worker wrote no report)"
 		}
 		contenders[m.Worker] = Contender{Leg: Leg(m.Leg), Files: m.ChangedFiles, Evidence: evidence,

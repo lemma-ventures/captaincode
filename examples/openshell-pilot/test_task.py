@@ -413,6 +413,17 @@ class TaskPilotTests(unittest.TestCase):
                 self.assertGreaterEqual(len(data), task.ANSWER_LIMIT - 6, "no more is cut than the cut needs")
         self.assertEqual(task.answer_tail("\ud800 fine"), b"? fine", "a lone surrogate from the worker's JSON is replaced")
 
+    def test_a_blank_answer_is_written_empty(self):
+        # A cut blank answer must not come out as the marker over whitespace,
+        # which reads as text: a review would then land with no findings.
+        for text in ["", " ", "\n\t \n", " " * (task.ANSWER_LIMIT + 1), "\n" * 9000 + "\u3000" * 3000]:
+            with self.subTest(size=len(text.encode())):
+                self.assertEqual(task.answer_tail(text), b"")
+        text = "findings\n" + "é" * 4096  # 8,201 bytes, not blank
+        data = task.answer_tail(text)
+        self.assertEqual(data, b"[cut 27 bytes]\n" + text.encode()[27:], "a non-blank answer keeps the marker and its tail")
+        self.assertEqual(task.CUT_MARKER.format(27).encode(), b"[cut 27 bytes]\n")
+
     def test_long_non_ascii_answer_is_written_within_the_limit(self):
         model = "openai/gpt-oss-120b"
         rows = [{"model": model, "body_sha256": "0" * 64, "secrets": 0, "identities": 0},

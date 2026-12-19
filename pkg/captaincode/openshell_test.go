@@ -107,6 +107,14 @@ func TestOpenShellChecksMatchTheTaskPilot(t *testing.T) {
 	limit := regexp.MustCompile(`(?m)^ANSWER_LIMIT = (\d+)\b`).FindSubmatch(source)
 	require.NotNil(t, limit)
 	assert.Equal(t, strconv.Itoa(openShellAnswerLimit), string(limit[1]), "the pilot cuts the answer to the bytes Captain reads")
+	marker := regexp.MustCompile(`(?m)^CUT_MARKER = ("[^"]*")`).FindSubmatch(source)
+	require.NotNil(t, marker)
+	format, err := strconv.Unquote(string(marker[1]))
+	require.NoError(t, err)
+	for _, n := range []string{"1", "27", "8193"} {
+		written := strings.Replace(format, "{}", n, 1)
+		assert.Equal(t, written, openShellCutMarker.FindString(written+"  \n"), "Captain sets aside the marker the pilot writes, whole")
+	}
 }
 
 // The example teams must load, and every path they name must exist in their
@@ -723,6 +731,52 @@ func TestOpenShellBlankAnswerFailsAReviewOnly(t *testing.T) {
 	require.Contains(t, seen, "e2")
 	assert.True(t, strings.HasSuffix(seen["e2"].Text, "The worker's own report (unverified):\n(the worker wrote no report)"), seen["e2"].Text)
 	assert.Contains(t, seen["e3"].Text, "The worker's own report (unverified):\nargs=", "a report is passed on as written")
+}
+
+// The pilot puts "[cut N bytes]" first in an answer it cut. Over a blank tail
+// that line is not a finding, so such a review still fails; only the marker
+// exactly as the pilot writes it is set aside.
+func TestOpenShellCutMarkerAloneIsNoAnswer(t *testing.T) {
+	r := newFakeOpenShell(t)
+	var seen map[string]Contender
+	r.DirectorName = "fake"
+	r.Director = func(_ context.Context, _ string, contenders map[string]Contender) (Ruling, error) {
+		seen = contenders
+		return Ruling{Winner: "e1", Reason: "either will do"}, nil
+	}
+	answer := func(text string) string {
+		data, err := json.Marshal(text)
+		require.NoError(t, err)
+		return `{"answer":` + string(data) + `}`
+	}
+	team := OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("r1", "cerebras", answer("[cut 9000 bytes]\n  \n\t"), "a"),
+		fakeOpenShellTask("r2", "cerebras", answer("[cut 9000 bytes]\nfinding: a is fine"), "a"),
+		fakeOpenShellTask("r3", "cerebras", answer("[cut scope] no findings"), "a"),
+		fakeOpenShellTask("r4", "cerebras", answer("[cut 012 bytes]\n"), "a"), // not the pilot's marker
+		fakeOpenShellTask("r5", "cerebras", answer("[cut 9000 bytes]  \n"), "a"),
+		// A marker-shaped line after the text is the worker's own, not the pilot's.
+		fakeOpenShellTask("r6", "cerebras", answer("finding: x\n[cut 12 bytes]\n"), "a"),
+		fakeOpenShellTask("e1", "cerebras", `{"write":{"b.txt":"b1\n"},"answer":"[cut 9000 bytes]\n   "}`, "b", "b.txt"),
+		fakeOpenShellTask("e2", "cerebras", `{"write":{"b.txt":"b2\n"}}`, "b", "b.txt"),
+	}}
+	for i := range team.Tasks[:6] {
+		team.Tasks[i].Mode, team.Tasks[i].Allowed = "review", nil
+	}
+	run, err := r.RunTeam(context.Background(), team)
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 8)
+
+	assert.Equal(t, OpenShellFailed, run.Tasks[0].Outcome, "the marker over a blank tail is no answer")
+	assert.Equal(t, "openshell: the review passed but produced no answer; record "+run.Tasks[0].State, run.Tasks[0].Error)
+	for _, res := range run.Tasks[1:6] {
+		assert.Equal(t, OpenShellUnchanged, res.Outcome, "%s: %s", res.Task, res.Error)
+	}
+	assert.Equal(t, "[cut 9000 bytes]\nfinding: a is fine", run.Tasks[1].answer, "a cut answer is delivered with its marker")
+	assert.Equal(t, "finding: x\n[cut 12 bytes]\n", run.Tasks[5].answer, "only a first line is taken for the marker")
+	assert.Equal(t, OpenShellLanded, run.Tasks[6].Outcome, "an edit without a report still lands: %s", run.Tasks[6].Error)
+	require.Contains(t, seen, "e1")
+	assert.True(t, strings.HasSuffix(seen["e1"].Text, "The worker's own report (unverified):\n(the worker wrote no report)"), seen["e1"].Text)
 }
 
 // A symlinked answer.txt is refused unread, whatever it points at, so the
