@@ -803,13 +803,23 @@ provider that raised its price is refused before it generates. A request whose w
 of the share is refused with `shield_budget_exhausted` and never reaches the
 provider.
 
-A priced response replaces its reservation with the provider's bill. An unpriced,
-failed or missing response keeps the whole reservation, so the committed total
-never understates. A bill above its reservation would mean the bound failed:
-Shield then refuses every later request, and Captain fails the worker. A Shield
-restarted for the same worker rebuilds the committed total from its fsync'd audit.
-Captain also fails a worker whose report lacks the budget, names another limit or
-shows more committed than its share.
+A priced response replaces its reservation with the provider's bill. A request the
+provider turns away with HTTP 429 and an error alone gives its reservation back
+when it asked for the model's tokens alone.
+OpenRouter [does not charge](https://openrouter.ai/docs/guides/features/zero-completion-insurance)
+for the model's tokens in a reply that has an error and no output. It can still
+charge for a web search or file parsing that ran first. So Shield gives back only a
+request whose fields, tools and content parts are all on a list of shapes that
+cost tokens alone (`tokens_only` in `response.py`): the worker's own function tools,
+text, and images sent in the request. A request with a plugin, a server tool, a
+file or URL part, a model variant such as `:online` (which runs a web search), or a
+field not on the list keeps its reservation through a 429.
+Any other unpriced, failed or missing response keeps the whole reservation.
+A bill above its reservation would mean the bound failed: Shield then refuses
+every later request, and Captain fails the worker. A Shield restarted for the same
+worker rebuilds the committed total from its fsync'd audit. Captain also fails a
+worker whose report lacks the budget, names another limit or shows more committed
+than its share.
 
 Strict caps need a priced lane: an OpenRouter lane (`cerebras`, `sambanova`,
 `together`, `deepinfra`, `crusoe` or `parasail`) or a priced profile from the

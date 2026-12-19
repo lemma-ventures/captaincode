@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from response import encode, response_usage, restore_response
+from response import encode, response_usage, restore_response, tokens_only
 
 
 class ResponseTests(unittest.TestCase):
@@ -174,3 +174,71 @@ class ResponseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TokensOnlyTests(unittest.TestCase):
+    """Which requests a rate limit may refund: those that ask for nothing a
+    provider bills apart from the model's tokens."""
+
+    def test_chat_completions_with_client_tools_and_text_are_tokens_only(self):
+        call = {"id": "call_1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+        body = {"model": "m", "max_tokens": 9, "temperature": 0, "provider": {"only": ["x"]}, "stream": False,
+                "tools": [{"type": "function", "function": {"name": "bash"}}], "functions": [{"name": "old"}],
+                "messages": [{"role": "developer", "content": "be brief"},
+                             {"role": "user", "content": [{"type": "text", "text": "hi"}], "name": "worker"},
+                             {"role": "assistant", "content": "", "reasoning_content": "r", "tool_calls": [call]},
+                             {"role": "tool", "tool_call_id": "call_1", "content": [{"type": "text", "text": "ok"}]}]}
+        self.assertTrue(tokens_only(body))
+        self.assertTrue(tokens_only({"model": "m"}))
+
+    def test_messages_api_with_client_tools_text_and_inline_images_is_tokens_only(self):
+        image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBO"}}
+        body = {"model": "m", "max_tokens": 9, "system": [{"type": "text", "text": "be brief"}],
+                "thinking": {"type": "adaptive"}, "metadata": {"user_id": "u"}, "stop_sequences": ["x"],
+                "tools": [{"name": "bash", "input_schema": {"type": "object"}},
+                          {"type": "custom", "name": "edit", "input_schema": {"type": "object"}}],
+                "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}, image]},
+                             {"role": "assistant", "content": [
+                                 {"type": "thinking", "thinking": "t", "signature": "s"},
+                                 {"type": "redacted_thinking", "data": "d"},
+                                 {"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {}}]},
+                             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+                                                           "content": [{"type": "text", "text": "ok"}, image]}]}]}
+        self.assertTrue(tokens_only(body))
+
+    def test_anything_else_may_be_billed_apart_from_tokens(self):
+        url_image = {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}
+        document = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}}
+        for name, body in [
+                ("plugins", {"plugins": [{"id": "web"}]}), ("web search options", {"web_search_options": {}}),
+                # OpenRouter runs the web plugin for a model ending in :online.
+                ("online model", {"model": "openai/gpt-oss-120b:online"}),
+                ("any model variant", {"model": "openai/gpt-oss-120b:nitro"}), ("no model", {"model": None}),
+                ("MCP servers", {"mcp_servers": [{"type": "url", "url": "https://example.com"}]}),
+                ("container", {"container": "c"}), ("fast mode", {"speed": "fast"}),
+                ("OpenRouter server tool", {"tools": [{"type": "openrouter:web_search"}]}),
+                ("Anthropic server tool", {"tools": [{"type": "web_search_20250305", "name": "web_search"}]}),
+                ("tools not a list", {"tools": {"type": "function"}}), ("a tool not an object", {"tools": ["bash"]}),
+                ("a function tool with more", {"tools": [{"type": "function", "function": {}, "web_search": {}}]}),
+                ("a tool with no type or name", {"tools": [{"input_schema": {"type": "object"}}]}),
+                ("a legacy function with more", {"functions": [{"name": "f", "url": "https://example.com"}]}),
+                ("a legacy function not an object", {"functions": ["f"]}),
+                ("an unknown role", {"messages": [{"role": "critic", "content": "hi"}]}),
+                ("a message not an object", {"messages": ["hi"]}),
+                ("a server tool call", {"messages": [{"role": "assistant", "tool_calls": [{"type": "web_search"}]}]}),
+                ("file part", {"messages": [{"role": "user", "content": [{"type": "file", "file": {}}]}]}),
+                ("image URL part", {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {}}]}]}),
+                ("image from a URL", {"messages": [{"role": "user", "content": [url_image]}]}),
+                ("image with more", {"messages": [{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "x", "url": "u"}}]}]}),
+                ("image of another source type", {"messages": [{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "url", "media_type": "image/png", "data": "https://example.com"}}]}]}),
+                ("document", {"messages": [{"role": "user", "content": [document]}]}),
+                ("document in a tool result", {"messages": [{"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t", "content": [document]}]}]}),
+                ("server tool use", {"messages": [{"role": "assistant", "content": [
+                    {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}]}]}),
+                ("system document", {"system": [document]}), ("content a number", {"messages": [{"role": "user", "content": 7}]}),
+                ("not an object", [])]:
+            with self.subTest(name):
+                self.assertFalse(tokens_only(dict({"model": "m"}, **body) if type(body) is dict else body))

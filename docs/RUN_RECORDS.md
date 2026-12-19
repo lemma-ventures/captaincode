@@ -130,15 +130,17 @@ Under a strict dollar cap, `run.json.cost_budget` records the cap (`limit_usd`),
 each worker's share (`worker_usd`) and the workers it was split across; a
 sequence's `sequence.json` binds `max_cost_usd` into its checksum. Each worker's
 `report.shield.budget` gives the share its Shield enforced (`limit_usd`), what it
-`committed_usd`, how many requests it `refused`, and whether a bill `breached`
-its reservation. Committed counts a request at its bill once a priced response
-settled it, else at its whole reservation, so it is an upper bound on what the
-provider charged. The worker's `shield-audit.jsonl` holds the rows behind it:
-each forwarded request has a random `reservation` token, `reserved_usd` and
-`body_bytes`; the response or blocked-delivery row repeats the token with
-`settled_usd`; a refused request has a `budget_refused` row with its
-`reserve_usd`, the `committed_usd` before it and the `limit_usd`. No content is
-recorded.
+`committed_usd`, how many requests it `refused`, and whether a bill `breached` its
+reservation. Committed counts a request at its bill once a priced response settled
+it, at zero when the provider turned it away with HTTP 429 (`rate_limited`) and
+the request asked for the model's tokens alone, else at its whole reservation. It
+is an upper bound on what the provider charged. The worker's `shield-audit.jsonl`
+holds the rows behind it: each forwarded request has a random `reservation` token,
+`reserved_usd`, `body_bytes` and `tokens_only`, which is false when the request
+could carry work billed apart from tokens, such as a plugin; the response or
+blocked-delivery row repeats the token with `settled_usd`; a refused request has a
+`budget_refused` row with its `reserve_usd`, the `committed_usd` before it and the
+`limit_usd`. No content is recorded.
 
 An attached turn (`CAPTAIN_OPENSHELL_ATTACH=1`) writes `attached.json` beside
 its `answer.txt` under `~/.captaincode/openshell/`. With

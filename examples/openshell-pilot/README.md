@@ -542,8 +542,14 @@ Shield enforces the same share. Shield holds it request by request:
   more is refused before it generates.
 - A request that does not fit the rest of the share is refused with
   `shield_budget_exhausted` and never reaches the provider.
-- A priced response settles at the provider's bill; anything else keeps the whole
-  reservation. Anthropic sends no bill, so on the `anthropic` lanes Shield prices
+- A priced response settles at the provider's bill. A request the provider turns
+  away with HTTP 429 and an error alone settles at zero, and its audit row says
+  `rate_limited`, but only if the request asked for the model's tokens alone:
+  the worker's own function tools, text, and images sent in the request. A
+  plugin, a server tool, a file or URL part, a model variant such as `:online`,
+  or any field not on that list keeps the reservation, and the request's audit
+  row says `tokens_only: false`.
+- On the `anthropic` lanes Shield prices
   the reply's own token counts at the profile's list prices, with every cache
   write at the one-hour rate. A reply keeps the whole reservation, and its audit
   row says why, unless it names the pinned model on the standard tier and its

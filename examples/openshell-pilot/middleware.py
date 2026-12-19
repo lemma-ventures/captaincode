@@ -24,7 +24,7 @@ from profiles import (
     reservation,
     response_provider,
 )
-from response import committed_spend, encode, response_usage, restore_response, upstream_error
+from response import committed_spend, encode, rate_limited, response_usage, restore_response, tokens_only, upstream_error
 
 LIMIT = 4 * 1024 * 1024
 AUDIENCE = "urn:openshell:extension:middleware:captain-shield"
@@ -72,14 +72,18 @@ class Shield(rpc.SupervisorMiddlewareServicer):
             self.limit = float(max_cost_usd)
             self.committed, self.breached = committed_spend(rows)
 
-    def settle(self, charge, usage):
-        """Replace a reservation with the provider's bill. A reply without a
-        price keeps the whole reservation; a bill above it means the bound
-        failed, and every later request is refused."""
+    def settle(self, charge, usage, turned_away=False):
+        """Replace a reservation with the provider's bill. A request turned away
+        by a rate limit costs nothing when it asked for the model's tokens
+        alone; any other reply without a price keeps the whole reservation. A
+        bill above it means the bound failed, and every later request is refused."""
         if charge is None:
             return {}
-        token, reserved = charge
+        token, reserved, refundable = charge
         cost = usage.get("cost") if usage else None
+        if turned_away and refundable:
+            self.committed -= reserved
+            return {"reservation": token, "settled_usd": 0.0, "rate_limited": True}
         if cost is None:
             return {"reservation": token, "settled_usd": reserved}
         self.committed += cost - reserved
@@ -187,7 +191,8 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                             stream.flush()
                             os.fsync(stream.fileno())
                         return pb.HttpRequestResult(decision=2, reason_code="shield_budget_exhausted")
-                    charge = (os.urandom(8).hex(), worst)
+                    # Kept until the reply settles: whether a rate limit may give this back.
+                    charge = (os.urandom(8).hex(), worst, tokens_only(masked["body"]))
                     self.committed += worst
                 event = {"at": time.time(), "sandbox_id": request.context.sandbox_id,
                          "request_id": request.context.request_id, "inference": self.inference, "model": self.model,
@@ -199,7 +204,8 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                          "tool_canary_masked": any(m.get("role") == "tool" and CANARY in json.dumps(m)
                                                   for m in original.get("messages", []))}
                 if charge is not None:
-                    event.update(body_bytes=len(body), reservation=charge[0], reserved_usd=charge[1])
+                    event.update(body_bytes=len(body), reservation=charge[0], reserved_usd=charge[1],
+                                 tokens_only=charge[2])
                 with self.audit.open("a") as stream:
                     stream.write(json.dumps(event) + "\n")
                     stream.flush()
@@ -290,7 +296,7 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                         usage = dict(usage or {}, **({"cost": priced, "cost_source": "list_price"}
                                                      if priced is not None else {"unpriced": unpriced}))
                     with self.lock:
-                        settled = self.settle(pending[4], usage)
+                        settled = self.settle(pending[4], usage, rate_limited(preflight.status_code, unit.data))
                     observed_provider = response_provider(unit.data, self.inference, preflight.status_code)
                     with self.lock:
                         stage = "restore"
