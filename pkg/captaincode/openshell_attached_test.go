@@ -52,7 +52,60 @@ func attachedEnv(t *testing.T, profile string) string {
 	t.Setenv("CAPTAIN_OPENSHELL_MCP_TOKEN_FILE", "/path/to/token")
 	t.Setenv("CAPTAIN_OPENSHELL_PREPARED", "")
 	t.Setenv("UNRELATED_SECRET", "must-not-pass")
+	t.Setenv("CAPTAIN_STRICT", "")
+	t.Setenv("CAPTAIN_MAX_COST", "")
 	return home
+}
+
+// attachedStarted reports whether a run reached attached.py.
+func attachedStarted(t *testing.T, home string) bool {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*-attached-*", "env.json"))
+	require.NoError(t, err)
+	return len(found) > 0
+}
+
+// Attached mode cannot give the gateway's Shield a share of a strict dollar
+// cap, or check the cap that Shield enforces. A gateway capped at $5 must not
+// run a task capped at $1, so a strict cap refuses the run before anything
+// starts, whichever way the cap was set.
+func TestAttachedOpenShellRefusesAStrictCostCap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func(t *testing.T) context.Context
+	}{
+		{"environment cap", func(t *testing.T) context.Context {
+			t.Setenv("CAPTAIN_STRICT", "1")
+			t.Setenv("CAPTAIN_MAX_COST", "1")
+			return context.Background()
+		}},
+		{"task budget", func(t *testing.T) context.Context {
+			ctx, cancel, err := OpenShellBudgetContext(context.Background(), &Budget{Mode: BudgetStrict, MaxCostUSD: 1, StartedAt: time.Now()})
+			require.NoError(t, err)
+			t.Cleanup(cancel)
+			return ctx
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := attachedEnv(t, "gateway-capped-at-5")
+			res, err := Workspace{Dir: t.TempDir()}.RunOpenShell(tc.ctx(t), "summarise")
+			require.ErrorContains(t, err, "strict dollar cap")
+			assert.False(t, attachedStarted(t, home), "attached.py ran under a strict cap")
+			require.NotNil(t, res.OpenShellAttempts, "a refusal before dispatch is a known zero")
+			assert.Zero(t, res.OpenShellAttempts.Total())
+			assert.Zero(t, res.CostUSD)
+		})
+	}
+}
+
+// A dollar cap without CAPTAIN_STRICT is a report column, as for host legs:
+// the attached run still starts.
+func TestAttachedOpenShellRunsWithoutAStrictCap(t *testing.T) {
+	home := attachedEnv(t, "kimi-pro-fireworks")
+	t.Setenv("CAPTAIN_MAX_COST", "1")
+	_, err := Workspace{Dir: t.TempDir()}.RunOpenShell(context.Background(), "summarise")
+	require.NoError(t, err)
+	assert.True(t, attachedStarted(t, home))
 }
 
 func TestAttachedOpenShellAnswersWithStatisticsAndNoExport(t *testing.T) {
