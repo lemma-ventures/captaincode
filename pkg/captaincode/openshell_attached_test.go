@@ -30,6 +30,8 @@ SHIELDS = {
                          "charged_by_source": {"provider": 0.01}, "committed_usd": 0.51},
     "list-price": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0.03,
                    "charged_by_source": {"provider": 0.01, "list_price": 0.02}, "committed_usd": 0.03},
+    "priced-zero": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0,
+                    "charged_by_source": {"provider": 0}, "committed_usd": None},
     "unpriced": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
                  "charged_by_source": {"provider": 0.01}, "committed_usd": None},
 }
@@ -179,6 +181,8 @@ func TestAttachedOpenShellKeepsChargesApartFromCommitments(t *testing.T) {
 		{"list-price", "shield:list_price+provider", "$0.0300 charged (list_price $0.0200, provider $0.0100)", 0.03, 0, UsageMeasured},
 		{"kept-reservation", "shield-committed", "$0.5100 committed against its cap", 0, 0.51, UsageEstimated},
 		{"unpriced", "", "1 unpriced", 0, 0, UsageUnknown},
+		// A $0 bill is not recorded as measured, as for a sandbox worker.
+		{"priced-zero", "", "2 priced: $0.0000 charged (provider)", 0, 0, UsageUnknown},
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
 			attachedEnv(t, tc.profile)

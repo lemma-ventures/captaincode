@@ -155,8 +155,11 @@ Shield's audit rows for that sandbox and keeps two amounts apart:
   delivery keeps its settled amount here, and counts as unpriced.
 
 The attempt's `call` charge in `state.json` reads `measured` with `charged_usd`
-only when every request was priced; its `price_source` is `shield:` and the
-sources joined by `+`, such as `shield:provider`. Otherwise it charges
+only when every request was priced and the charge is above $0; its
+`price_source` is `shield:` and the sources joined by `+`, such as
+`shield:provider`. A turn priced at $0 in all reads `unknown`, with no source,
+as a sandbox worker's $0 bill does; `attached.json` still has its sources.
+Otherwise it charges
 `committed_usd` as `estimated`, with `price_source` `shield-committed`, as a
 sandbox worker does. With neither, the cost is `unknown`. Attached mode refuses
 a strict dollar cap, so the gateway Shield's own cap, if any, is not the task's.
