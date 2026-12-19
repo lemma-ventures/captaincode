@@ -104,6 +104,9 @@ func TestOpenShellChecksMatchTheTaskPilot(t *testing.T) {
 	assert.Equal(t, names, openShellTaskChecks)
 	assert.Contains(t, string(source), "VERIFY_CHECKS = TASK_CHECKS[:8]")
 	assert.Equal(t, names[:8], openShellVerifyChecks)
+	limit := regexp.MustCompile(`(?m)^ANSWER_LIMIT = (\d+)\b`).FindSubmatch(source)
+	require.NotNil(t, limit)
+	assert.Equal(t, strconv.Itoa(openShellAnswerLimit), string(limit[1]), "the pilot cuts the answer to the bytes Captain reads")
 }
 
 // The example teams must load, and every path they name must exist in their

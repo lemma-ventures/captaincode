@@ -43,7 +43,7 @@ const (
 	openShellTeamLimit   = 256 << 10
 	openShellReportLimit = 1 << 20
 	openShellPatchLimit  = 1 << 20 // task.py PATCH_LIMIT: the pilot refuses larger exports
-	openShellAnswerLimit = 8 << 10
+	openShellAnswerLimit = 8 << 10 // task.py ANSWER_LIMIT: the pilot keeps the answer's last bytes within it
 	openShellFileLimit   = 8 << 20 // per evidence file and per pilot log
 	openShellMaxTasks    = 64
 	openShellArgLimit    = 1024 // task.py: every verify argument is 1-1024 characters

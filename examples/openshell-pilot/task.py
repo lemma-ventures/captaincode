@@ -35,6 +35,7 @@ FIELDS = {"schema", "mode", "id", "repo", "revision", "prompt", "verify", "allow
 SPEC_LIMIT = 65536
 SNAPSHOT_LIMIT = 32 << 20
 PATCH_LIMIT = 1 << 20
+ANSWER_LIMIT = 8192  # captaincode openShellAnswerLimit: Captain fails a task whose answer.txt is larger
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 REVISION = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 FORBIDDEN = (b"old mode ", b"new mode ", b"new file mode ", b"deleted file mode ", b"GIT binary patch",
@@ -137,6 +138,21 @@ def extract(archive, target):
 def git_commit(repo, message):
     pilot.command(["git", "-c", "user.name=Pilot", "-c", "user.email=pilot@example.invalid", "-c", "commit.gpgsign=false",
                    "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-qm", message], cwd=repo)
+
+
+def answer_tail(text, limit=ANSWER_LIMIT):
+    """The worker's answer as UTF-8 in at most limit bytes. A longer answer
+    keeps its end, cut on a character boundary, after a line saying how many
+    bytes were cut: Captain counts bytes, and fails a task whose answer it
+    cannot read whole."""
+    data = text.encode("utf-8", "replace")
+    if len(data) <= limit:
+        return data
+    # The marker counts at most len(data) bytes, so this reserves enough room.
+    kept = data[len(data) - limit + len(f"[cut {len(data)} bytes]\n"):]
+    while kept and kept[0] & 0xC0 == 0x80:  # a continuation byte: drop the rest of a split character
+        kept = kept[1:]
+    return f"[cut {len(data) - len(kept)} bytes]\n".encode() + kept
 
 
 class TaskPilot(pilot.Pilot):
@@ -281,7 +297,7 @@ class TaskPilot(pilot.Pilot):
                     answers.append(event["part"]["text"])
             except (ValueError, KeyError, TypeError):
                 continue
-        (self.state / "answer.txt").write_text((answers[-1] if answers else "")[-8192:])
+        (self.state / "answer.txt").write_bytes(answer_tail(answers[-1] if answers else ""))
         self.seal_and_export()
 
     def tally_shield(self):

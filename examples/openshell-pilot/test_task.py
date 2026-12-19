@@ -392,6 +392,43 @@ class TaskPilotTests(unittest.TestCase):
                         instance.run_worker()
                     seal.assert_not_called()
 
+    def test_answer_keeps_its_last_bytes_on_a_character_boundary(self):
+        # Captain reads answer.txt with a limit in bytes (openShellAnswerLimit)
+        # and fails a task whose answer is longer, so the cut is in bytes too.
+        self.assertEqual(task.ANSWER_LIMIT, 8192)
+        exact = "é" * 4096  # 4,096 characters in 8,192 bytes
+        self.assertEqual(task.answer_tail(exact), exact.encode())
+        self.assertEqual(task.answer_tail(""), b"")
+        for text in ["x" + exact,  # one byte over, under the limit in characters
+                     "é" * 4097,  # a cut at the limit lands inside the first character kept
+                     "€" * 3000, "😀" * 2500, "a" * 9000 + "😀€é" * 3]:
+            with self.subTest(characters=len(text), size=len(text.encode())):
+                data = task.answer_tail(text)
+                self.assertLessEqual(len(data), task.ANSWER_LIMIT)
+                kept = data.decode("utf-8")  # strict: no character was split
+                marker, _, tail = kept.partition("\n")
+                self.assertEqual(marker, f"[cut {len(text.encode()) - len(tail.encode())} bytes]")
+                self.assertTrue(text.endswith(tail), "the end of the answer is kept")
+                # Room left over is at most a split character's 3 bytes and digits the marker did not need.
+                self.assertGreaterEqual(len(data), task.ANSWER_LIMIT - 6, "no more is cut than the cut needs")
+        self.assertEqual(task.answer_tail("\ud800 fine"), b"? fine", "a lone surrogate from the worker's JSON is replaced")
+
+    def test_long_non_ascii_answer_is_written_within_the_limit(self):
+        model = "openai/gpt-oss-120b"
+        rows = [{"model": model, "body_sha256": "0" * 64, "secrets": 0, "identities": 0},
+                {"phase": "response", "provider": "Cerebras", "identities": 0}]
+        for number, text in enumerate(["x" + "é" * 4096, "é" * 5000]):
+            instance = task.TaskPilot(self.root / f"answer-{number}", task=self.spec_path, runtime="vm", inference="cerebras")
+            self.state = instance.state
+            self.audit(rows)
+            event = json.dumps({"type": "text", "part": {"text": text}}).encode() + b"\n"
+            with (self.subTest(characters=len(text)), patch.object(instance, "edit_and_verify", return_value=result(event)),
+                  patch.object(instance, "seal_and_export")):
+                instance.run_worker()
+                data = (instance.state / "answer.txt").read_bytes()
+                self.assertLessEqual(len(data), task.ANSWER_LIMIT)
+                self.assertTrue(text.endswith(data.decode("utf-8").partition("\n")[2]))
+
     def test_shield_totals_what_the_provider_billed(self):
         request = {"model": "openai/gpt-oss-120b", "body_sha256": "0" * 64, "secrets": 0, "identities": 0}
         priced = {"phase": "response", "provider": "Cerebras", "identities": 0,
