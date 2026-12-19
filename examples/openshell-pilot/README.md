@@ -541,7 +541,11 @@ Shield enforces the same share. Shield holds it request by request:
   `shield_budget_exhausted` and never reaches the provider.
 - A priced response settles at the provider's bill. A request the provider turns
   away with HTTP 429 and an error alone settles at zero, and its audit row says
-  `rate_limited`. Anything else keeps the whole reservation. A bill above its
+  `rate_limited`, but only if the request asked for the model's tokens alone:
+  the worker's own function tools, text, and images sent in the request. A
+  plugin, a server tool, a file or URL part, or any field not on that list keeps
+  the reservation, and the request's audit row says `tokens_only: false`.
+  Anything else keeps the whole reservation. A bill above its
   reservation stops the Shield and fails the worker. A restarted Shield rebuilds
   its committed total from the fsync'd audit.
 

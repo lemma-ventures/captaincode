@@ -60,6 +60,90 @@ def rate_limited(status, body):
     return isinstance(error, dict) and bool(error) and value.keys() <= RATE_LIMIT_KEYS
 
 
+# The request shapes whose whole price is the model's tokens, in the Chat
+# Completions form of the OpenRouter lanes and in Anthropic's Messages form.
+# A provider may bill other work that runs before its rate limit does: a web
+# search, parsing a file, fetching a URL, a server tool. These are accepted, not
+# refused, shapes, so a field or part not listed here keeps its reservation.
+TOKENS_ONLY_FIELDS = frozenset((
+    "model", "max_tokens", "messages", "stream", "temperature", "top_p", "top_k", "tools", "tool_choice",
+    # Chat Completions. On a lane, Shield writes `provider` itself.
+    "stream_options", "stop", "seed", "frequency_penalty", "presence_penalty", "reasoning", "reasoning_effort",
+    "response_format", "parallel_tool_calls", "functions", "function_call", "usage", "user", "provider",
+    # Messages.
+    "system", "stop_sequences", "metadata", "thinking", "output_config", "cache_control"))
+TOKENS_ONLY_ROLES = {"system", "developer", "user", "assistant", "tool"}
+TOKENS_ONLY_MESSAGE = {"role", "content", "name", "reasoning", "reasoning_content", "tool_calls", "tool_call_id",
+                       "cache_control"}
+# The keys each content part may have. An image passes only with its bytes in
+# the request: one the provider fetches from a URL or a file store is other work.
+TOKENS_ONLY_PARTS = {
+    "text": {"type", "text", "cache_control"},
+    "image": {"type", "source", "cache_control"},
+    "thinking": {"type", "thinking", "signature"},
+    "redacted_thinking": {"type", "data"},
+    "tool_use": {"type", "id", "name", "input", "caller", "cache_control"},
+    "tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
+}
+RESULT_PARTS = {kind: TOKENS_ONLY_PARTS[kind] for kind in ("text", "image")}
+# The worker's own tools: a Chat Completions function, a legacy function, or a
+# Messages client tool, which has no type or the type "custom".
+FUNCTION_TOOL = {"type", "function"}
+LEGACY_FUNCTION = {"name", "description", "parameters"}
+CLIENT_TOOL = {"type", "name", "description", "input_schema", "cache_control"}
+
+
+def tokens_only(body):
+    """Whether a request asks the provider for nothing it bills apart from the
+    model's tokens, so a rate limit that turned it away cost nothing."""
+    if type(body) is not dict or not set(body) <= TOKENS_ONLY_FIELDS:
+        return False
+    tools, functions, messages = body.get("tools", []), body.get("functions", []), body.get("messages", [])
+    if type(tools) is not list or type(functions) is not list or type(messages) is not list:
+        return False
+    for tool in tools:
+        if type(tool) is not dict:
+            return False
+        if tool.get("type") == "function":
+            if not set(tool) <= FUNCTION_TOOL:
+                return False
+        elif tool.get("type", "custom") != "custom" or "name" not in tool or not set(tool) <= CLIENT_TOOL:
+            return False
+    if any(type(function) is not dict or not set(function) <= LEGACY_FUNCTION for function in functions):
+        return False
+    if not parts_only(body.get("system"), {"text": TOKENS_ONLY_PARTS["text"]}):
+        return False
+    for message in messages:
+        if (type(message) is not dict or message.get("role") not in TOKENS_ONLY_ROLES
+                or not set(message) <= TOKENS_ONLY_MESSAGE):
+            return False
+        calls = message.get("tool_calls") or []
+        if type(calls) is not list or any(type(call) is not dict or call.get("type") != "function" for call in calls):
+            return False
+        if not parts_only(message.get("content"), TOKENS_ONLY_PARTS):
+            return False
+    return True
+
+
+def parts_only(content, allowed):
+    """Whether a message's content is text, or a list of the allowed parts."""
+    if content is None or type(content) is str:
+        return True
+    if type(content) is not list:
+        return False
+    for part in content:
+        kind = part.get("type") if type(part) is dict else None
+        if type(kind) is not str or kind not in allowed or not set(part) <= allowed[kind]:
+            return False
+        if kind == "tool_result" and not parts_only(part.get("content"), RESULT_PARTS):
+            return False
+        source = part.get("source")
+        if kind == "image" and (type(source) is not dict or set(source) != {"type", "media_type", "data"}
+                                or source["type"] != "base64"):
+            return False
+    return True
+
+
 def committed_spend(rows):
     """USD a strict-capped Shield has committed, from its audit rows: each
     forwarded request's bill once a response settled it, else its whole

@@ -1113,7 +1113,8 @@ silently label an economical substitute as equivalent frontier work.
   Otherwise label an admission/estimated budget or reject that adapter in strict mode.
 - Missing usage is not zero. Retain a conservative reservation or stop further dispatch
   when a usable bound is unavailable. The exception is a request that the provider
-  turned away with HTTP 429 and an error alone. Cancellation does not retroactively
+  turned away with HTTP 429 and an error alone, when the request asked for the
+  model's tokens alone and no other billed work. Cancellation does not retroactively
   refund work.
 - Subscription workers use enforceable attempt, concurrency and wall-time limits plus
   quota evidence where available. A preference such as `/cheap` remains distinct from a cap.
@@ -2235,7 +2236,8 @@ the clamped completion limit, both at a pinned per-lane ceiling that OpenRouter
 also enforces as `max_price`), refuses what does not fit, and settles each priced
 response at the provider's bill. Unpriced and failed responses keep their whole
 reservation (superseded for a request turned away with HTTP 429 and an error
-alone, which settles at zero); a bill above its reservation stops the Shield and
+alone, which settles at zero if it asked for the model's tokens alone); a bill
+above its reservation stops the Shield and
 fails the worker. A restarted Shield rebuilds the committed total from its audit. Host calls that
 are not priced are refused rather than left outside the cap: the `/team /openshell`
 planner, and stages that could need a conflict ruling while a director is set

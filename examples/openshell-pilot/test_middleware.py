@@ -1,4 +1,5 @@
 import hashlib
+import itertools
 import json
 import os
 import tempfile
@@ -476,12 +477,83 @@ class ShieldTests(unittest.TestCase):
             self.assertGreater(service.committed, 0.0025)
             results = self.error_reply(request, 429, limit)
             self.assertEqual(json.loads(results[1].body_result.transform.data), limit)
+            self.assertIs([row for row in self.rows() if "reserved_usd" in row][-1]["tokens_only"], True)
             row = self.rows()[-1]
             self.assertEqual((row["phase"], row["settled_usd"], row["rate_limited"]), ("response", 0.0, True))
             self.assertAlmostEqual(service.committed, 0)
         self.assertFalse(service.breached)
         restarted = m.Shield(service.binary, self.signer.public_key(), service.audit, service.model, "cerebras", 0.005)
         self.assertEqual((restarted.committed, restarted.breached), (0.0, False))
+
+    def test_a_rate_limited_request_with_billable_extra_work_keeps_its_reservation(self):
+        # OpenRouter does not charge for the model's tokens in an error-only 429,
+        # but a web search or file parsing that ran first may still be billed.
+        limit = {"error": {"code": 429, "message": "Rate limit exceeded"}, "user_id": "user_1"}
+        pdf = {"type": "file", "file": {"filename": "a.pdf", "file_data": "https://example.com/a.pdf"}}
+        cases = [
+                ("web plugin", {"plugins": [{"id": "web", "max_results": 5}]}),
+                ("file parser", {"plugins": [{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}]}),
+                ("empty plugins", {"plugins": []}),
+                ("web search options", {"web_search_options": {"search_context_size": "high"}}),
+                ("server tool", {"tools": [{"type": "openrouter:web_search"}]}),
+                ("a tool without a type", {"tools": [{"function": {"name": "bash", "parameters": {}}}]}),
+                ("a field of next year", {"a_field_of_next_year": 1}),
+                ("file part", {"messages": [{"role": "user", "content": [{"type": "text", "text": "read"}, pdf]}]}),
+                ("file part in a tool result", {"messages": [{"role": "tool", "tool_call_id": "c", "content": [pdf]}]}),
+                ("image URL", {"messages": [{"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}]}]}),
+                ("audio", {"messages": [{"role": "user", "content": [{"type": "input_audio", "input_audio": {}}]}]}),
+                ("a text part with more", {"messages": [{"role": "user", "content": [
+                    {"type": "text", "text": "read", "file": {"url": "https://example.com/a.pdf"}}]}]}),
+                ("a message field of next year", {"messages": [{"role": "user", "content": "hi", "attachments": []}]})]
+        # The lane's pin_request may refuse such a request before it reaches the
+        # provider, which is also safe. Passed through, it must keep its reservation.
+        for (name, extra), lane in itertools.product(cases, (True, False)):
+            with self.subTest(name, pin_request="lane" if lane else "passed through"), \
+                    patch.object(m, "pin_request", m.pin_request if lane else lambda body, name, capped: body):
+                (self.path / "audit.jsonl").unlink(missing_ok=True)
+                service = self.capped(0.5)
+                request = self.lane_request("r-1")
+                request.body = json.dumps(dict(json.loads(request.body), **extra)).encode()
+                result = service.EvaluateHttpRequest(request, self.context())
+                if lane and result.decision == 2:
+                    self.assertEqual((result.reason_code, service.committed), ("shield_failed", 0))
+                    continue
+                self.assertEqual(result.decision, 1)
+                reserved = self.rows()[-1]["reserved_usd"]
+                self.assertIs(self.rows()[-1]["tokens_only"], False)
+                results = self.error_reply(request, 429, limit)
+                self.assertEqual(json.loads(results[1].body_result.transform.data), limit)
+                self.assertAlmostEqual(service.committed, reserved)
+                row = self.rows()[-1]
+                self.assertEqual((row["phase"], row["settled_usd"]), ("response", reserved))
+                self.assertNotIn("rate_limited", row)
+                restarted = m.Shield(service.binary, self.signer.public_key(), service.audit, service.model, "cerebras", 0.5)
+                self.assertAlmostEqual(restarted.committed, reserved)
+
+    def test_a_rate_limited_request_of_a_worker_session_gives_its_reservation_back(self):
+        # What a worker sends mid-session: its own tools, earlier calls and
+        # their results, text parts and reasoning. All of it is model tokens.
+        limit = {"error": {"code": 429, "message": "Rate limit exceeded"}}
+        service = self.capped(0.5)
+        request = self.lane_request("r-1")
+        call = {"id": "call_x", "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+        request.body = json.dumps({
+            "model": service.model, "max_tokens": 1024, "stream": True, "stream_options": {"include_usage": True},
+            "temperature": 0.2, "reasoning": {"effort": "low"}, "usage": {"include": True}, "tool_choice": "auto",
+            "parallel_tool_calls": True,
+            "tools": [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}],
+            "messages": [
+                {"role": "system", "content": [{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}]},
+                {"role": "user", "content": [{"type": "text", "text": "fix it"}]},
+                {"role": "assistant", "content": None, "reasoning": "look first", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": "call_x", "content": "ok"},
+                {"role": "user", "content": "go on"}]}).encode()
+        self.assertEqual(service.EvaluateHttpRequest(request, self.context()).decision, 1)
+        self.assertIs(self.rows()[-1]["tokens_only"], True)
+        self.error_reply(request, 429, limit)
+        self.assertEqual((self.rows()[-1]["settled_usd"], self.rows()[-1]["rate_limited"]), (0.0, True))
+        self.assertAlmostEqual(service.committed, 0)
 
     def test_the_documented_rate_limit_bodies_are_recognised(self):
         from response import rate_limited
