@@ -1010,6 +1010,13 @@ printf '%s\n' "$MCP_TOKEN" | python3 sandbox_worker.py --sandbox NAME \
   one `opencode run --format json` in `--workdir` and writes the transcript to
   `--out`. It prints one JSON line with the sandbox, profile, requested route, MCP URL,
   exit code and transcript SHA-256.
+- `--timeout` (default 1800 seconds) is one limit for the whole run. The
+  sandbox check gets at most 30 seconds of it and the upload at most 90, never
+  more than is left; the worker gets the rest. When the limit runs out before
+  the worker starts, during a step or before one, the run ends as out of time:
+  the line's exit is 124, the transcript is empty and the worker never starts.
+  A check or upload that reaches its own 30 or 90 seconds with time left is an
+  error, because the gateway is slow or stuck.
 - The line's `usage` totals OpenCode's own events: one `step_finish` per model
   turn (`part.tokens`, `part.cost`) and one `tool_use` per tool call
   (`part.tool`). It is the worker's account. Shield's audit is the record of

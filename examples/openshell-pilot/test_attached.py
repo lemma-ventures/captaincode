@@ -439,6 +439,16 @@ class AttachedTests(unittest.TestCase):
         (self.state / "transcript.jsonl").unlink()
         self.assertNotIn("timed_out", self.main()[1])
 
+    def test_a_worker_out_of_time_before_it_starts_is_reported_as_timed_out(self):
+        # sandbox_worker.py's own clock finds the turn over before its first step.
+        ticks = iter([0.0])
+        clock = types.SimpleNamespace(monotonic=lambda: next(ticks, 10.0 ** 9))
+        with unittest.mock.patch.object(attached.sandbox_worker, "time", clock):
+            status, report = self.main()
+        self.assertEqual((status, report["verdict"], report["cleanup"], report["timed_out"]), (1, "fail", "deleted", True))
+        self.assertIn("time limit", report["error"])
+        self.assertNotIn(["sandbox", "exec"], [c["argv"][:2] for c in self.calls()])
+
     def test_the_worker_gets_what_the_sandbox_left_of_the_turn(self):
         given, clock = [], [0.0]
         real = attached.subprocess.run

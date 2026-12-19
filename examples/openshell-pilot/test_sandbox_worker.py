@@ -203,6 +203,59 @@ class SandboxWorkerTests(unittest.TestCase):
                 self.assertEqual(json.loads(printed.getvalue())["exit"], 124 if status else 0)
                 (self.root / "out.jsonl").unlink()  # written either way: attached.py reads it
 
+    def setup_run(self, step_seconds, raise_at=None, timeout="100"):
+        """main() with a fake clock: each step takes step_seconds[name] seconds,
+        and the step named raise_at times out after them instead."""
+        (self.root / "out.jsonl").unlink(missing_ok=True)
+        ran, timeouts, clock = [], {}, [0.0]
+
+        def run(argv, **options):
+            ran.append(argv[2])
+            timeouts[argv[2]] = options.get("timeout")
+            clock[0] += step_seconds.get(argv[2], 0)
+            if argv[2] == raise_at:
+                raise subprocess.TimeoutExpired(argv, options["timeout"])
+            return subprocess.CompletedProcess(argv, 0, b"")
+
+        printed = io.StringIO()
+        with unittest.mock.patch.object(sandbox_worker.subprocess, "run", run), contextlib.redirect_stdout(printed), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                unittest.mock.patch.object(sandbox_worker, "time", types.SimpleNamespace(monotonic=lambda: clock[0])):
+            status = self.main(extra=["--timeout", timeout])
+        report = json.loads(printed.getvalue()) if printed.getvalue() else None
+        return status, report, ran, timeouts
+
+    def test_the_check_and_the_upload_get_only_the_time_left(self):
+        _, _, ran, timeouts = self.setup_run({"get": 0, "upload": 0}, timeout="1800")
+        self.assertEqual((timeouts["get"], timeouts["upload"]), (30, 90))
+        _, _, ran, timeouts = self.setup_run({"get": 0}, timeout="20")
+        self.assertEqual(timeouts["get"], 20)
+        _, _, ran, timeouts = self.setup_run({"get": 15}, timeout="20")
+        self.assertEqual(timeouts["upload"], 5)
+
+    def test_a_setup_step_that_reaches_the_deadline_is_out_of_time(self):
+        # The step's timeout is the time left: when it fires, the turn is over.
+        for step, seconds, calls in (("get", {"get": 20}, ["get"]), ("upload", {"get": 5, "upload": 15}, ["get", "upload"])):
+            with self.subTest(step=step):
+                status, report, ran, _ = self.setup_run(seconds, raise_at=step, timeout="20")
+                self.assertEqual((status, report["exit"]), (1, 124))
+                self.assertEqual(ran, calls)
+                self.assertEqual((self.root / "out.jsonl").read_bytes(), b"")
+
+    def test_no_setup_step_starts_once_the_time_is_up(self):
+        # The check used it all without timing out: the upload never runs.
+        status, report, ran, _ = self.setup_run({"get": 20}, timeout="20")
+        self.assertEqual((status, report["exit"], ran), (1, 124, ["get"]))
+        self.assertEqual((self.root / "out.jsonl").read_bytes(), b"")
+
+    def test_a_setup_step_that_times_out_at_its_own_cap_is_an_error(self):
+        # Time is left: the gateway is slow or stuck, which is not the turn's limit.
+        for step, seconds in (("get", {"get": 30}), ("upload", {"upload": 90})):
+            with self.subTest(step=step):
+                status, report, ran, _ = self.setup_run(seconds, raise_at=step, timeout="1800")
+                self.assertEqual((status, report), (2, None))
+                self.assertNotIn("exec", ran)
+
     def test_a_missing_sandbox_is_never_created(self):
         self.assertEqual(self.main(sandbox="sandbox-b"), 2)
         self.assertEqual([call["argv"][:2] for call in self.calls()], [["sandbox", "get"]])

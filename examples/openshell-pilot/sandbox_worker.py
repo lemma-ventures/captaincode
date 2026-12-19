@@ -125,28 +125,46 @@ def run(args, token, cli="openshell"):
     def openshell(*argv, **kwargs):
         return subprocess.run([cli, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
 
-    start = time.monotonic()
-    if openshell("sandbox", "get", args.sandbox, stdin=subprocess.DEVNULL, timeout=30).returncode:
+    # One deadline for the check, the upload and the worker. A setup step gets
+    # its own cap or the time left, whichever is less. When the time left runs
+    # out, before a step or during one, the run ends as out of time and the
+    # worker never starts. A step that hits its own cap with time left is an
+    # error: the gateway is slow or stuck, which is not the turn's limit.
+    deadline = time.monotonic() + args.timeout
+
+    def setup(*argv, cap, **kwargs):
+        timeout = min(cap, deadline - time.monotonic())
+        if timeout <= 0:
+            return None
+        try:
+            return openshell(*argv, timeout=timeout, **kwargs)
+        except subprocess.TimeoutExpired:
+            if timeout < cap or time.monotonic() >= deadline:
+                return None
+            raise
+
+    result = subprocess.CompletedProcess([], 124, b"")
+    checked = setup("sandbox", "get", args.sandbox, stdin=subprocess.DEVNULL, cap=30)
+    if checked is not None and checked.returncode:
         raise RuntimeError(f"no sandbox named {args.sandbox}; this command never creates one")
     selected = profile(args.profile)
     url = f"{args.mcp_scheme}://{args.mcp_host}:{args.mcp_port}{args.mcp_path}"
-    with tempfile.TemporaryDirectory() as tmp:
-        payload = Path(tmp)
-        (payload / "home").mkdir()
-        (payload / "tmp").mkdir()  # the sandbox keeps /tmp read-only
-        (payload / "opencode.json").write_text(json.dumps(
-            opencode_config(args.profile, url, split(args.tools), split(args.mcp_tools)), indent=2) + "\n")
-        (payload / "prompt.txt").write_bytes(args.prompt_file.read_bytes())
-        uploaded = openshell("sandbox", "upload", args.sandbox, ".", REMOTE, cwd=payload,
-                             stdin=subprocess.DEVNULL, timeout=90)
-        if uploaded.returncode:
-            raise RuntimeError("upload into the sandbox failed")
-    # The limit covers the check and the upload above too. When they used all of
-    # it, the run ends as out of time and the worker never starts.
-    limit = int(args.timeout - (time.monotonic() - start))
-    result = subprocess.CompletedProcess([], 124, b"")
+    uploaded = None
+    if checked is not None:
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = Path(tmp)
+            (payload / "home").mkdir()
+            (payload / "tmp").mkdir()  # the sandbox keeps /tmp read-only
+            (payload / "opencode.json").write_text(json.dumps(
+                opencode_config(args.profile, url, split(args.tools), split(args.mcp_tools)), indent=2) + "\n")
+            (payload / "prompt.txt").write_bytes(args.prompt_file.read_bytes())
+            uploaded = setup("sandbox", "upload", args.sandbox, ".", REMOTE, cwd=payload,
+                             stdin=subprocess.DEVNULL, cap=90)
+            if uploaded is not None and uploaded.returncode:
+                raise RuntimeError("upload into the sandbox failed")
+    limit = int(deadline - time.monotonic())
     try:
-        if limit >= 1:
+        if uploaded is not None and limit >= 1:
             result = openshell("sandbox", "exec", "--name", args.sandbox, "--no-tty", "--no-login-shell",
                                "--timeout", str(limit), "--", "sh", "-c", LAUNCH, "worker",
                                args.workdir, "pilot/" + selected["model"],
