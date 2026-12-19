@@ -550,18 +550,19 @@ Shield enforces the same share. Shield holds it request by request:
   or any field not on that list keeps the reservation, and the request's audit
   row says `tokens_only: false`. Anything else keeps the whole reservation.
 - On the `anthropic` lanes Shield prices the reply's own token counts at the
-  profile's list prices, with every cache write at the one-hour rate. A reply keeps the whole reservation, and its audit
-  row says why, unless it names the pinned model on the standard tier and its
-  usage holds only known keys: valid counts, no paid server tools, no extra
-  iterations and cache writes that add up. Only the request fields listed in
-  `profiles.py` pass, so fast mode, a region or `context_management` cannot raise
-  the price. The same holds inside messages: text, tool calls and their results
-  pass, and on the `anthropic` lanes an image sent in the request itself. A
-  server tool, a file or a URL in a message is refused, and so is a PDF, whose
-  price its size does not bound. On those lanes the reservation prices every
-  prompt token as a cache write, at the 1.1 times a workspace that defaults to US
-  inference pays. A bill above its reservation stops the Shield and fails the
-  worker. A restarted Shield rebuilds its committed total from the fsync'd audit.
+  profile's list prices, with every cache write at the one-hour rate. A reply
+  keeps the whole reservation, and its audit row says why, unless it names the
+  pinned model on the standard tier and its usage holds only known keys: valid
+  counts, no paid server tools, no extra iterations and cache writes that add up.
+  Only the request fields listed in `profiles.py` pass, so fast mode, a region or
+  `context_management` cannot raise the price. The same holds inside messages:
+  text, tool calls and their results pass, and on the `anthropic` lanes an image
+  sent in the request itself. A server tool, a file or a URL in a message is
+  refused, and so is a PDF, whose price its size does not bound. On those lanes
+  the reservation prices every prompt token as a cache write, at the 1.1 times a
+  workspace that defaults to US inference pays. A bill above its reservation
+  stops the Shield and fails the worker. A restarted Shield rebuilds its
+  committed total from the fsync'd audit.
 
 Strict caps need an OpenRouter lane. They refuse `/team /openshell` and stages that
 could need an unpriced conflict ruling, give verification sandboxes a zero share,

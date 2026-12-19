@@ -58,9 +58,9 @@ type openShellAttachedReport struct {
 // audit. ChargedUSD is what priced responses cost, by source: "provider" for
 // the provider's usage.cost, "list_price" for Shield's price of an Anthropic
 // reply's token counts, "rate_limited" at $0 for requests a capped Shield
-// refunded because the provider turned them away with HTTP 429. CommittedUSD is what a capped Shield holds against its
-// cap, kept reservations included: an upper bound, not a bill. It is nil when
-// Shield has no cap.
+// refunded because the provider turned them away with HTTP 429. CommittedUSD
+// is what a capped Shield holds against its cap, kept reservations included:
+// an upper bound, not a bill. It is nil when Shield has no cap.
 type attachedShield struct {
 	Requests        int                `json:"requests"`
 	Refused         int                `json:"refused"`
