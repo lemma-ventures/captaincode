@@ -10,6 +10,7 @@ import { existsSync } from "node:fs"
 import { homedir, platform } from "node:os"
 import { join } from "node:path"
 import { hookEpilogue, logo, resumeCommand } from "./epilogue"
+import { inboxHoldReason } from "./inbox"
 import { openInboxDialog } from "./inbox-dialog"
 import { securityClient, securitySummary, type SecurityStatus } from "./security"
 
@@ -222,9 +223,7 @@ function View(props: { api: TuiPluginApi }) {
       // and how to review it (brain_inbox.go, captain inbox).
       for (const h of j.held ?? []) {
         const kinds = (h.findings ?? []).map((f) => f.kind)
-        const why = kinds.includes("inbox closed")
-          ? "this folder's inbox is closed, so every sent prompt waits for you"
-          : `possible prompt injection (${kinds.join(", ")})`
+        const why = inboxHoldReason(kinds)
         props.api.ui.toast({ title: "captain inbox held a message", message: `from ${h.origin || "an unnamed sender"}: ${why}. Click inbox in the sidebar to review.`, variant: "warning", duration: 15000 } as any)
       }
       for (const it of j.items ?? []) {

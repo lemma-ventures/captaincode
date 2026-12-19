@@ -119,13 +119,16 @@ func refStoreWrite(entries []refEntry) error {
 }
 
 // refStoreSetState marks the entry whose inbox item is inboxID.
-func refStoreSetState(inboxID, state string) {
+func refStoreSetState(inboxID, state string, findings ...captaincode.Finding) {
 	refStoreMu.Lock()
 	defer refStoreMu.Unlock()
 	entries := refStoreRead()
 	for i := range entries {
 		if entries[i].InboxID == inboxID && entries[i].State != state {
 			entries[i].State = state
+			if len(findings) > 0 {
+				entries[i].Findings = findings
+			}
 			_ = refStoreWrite(entries)
 			return
 		}
@@ -331,22 +334,10 @@ func (b *brain) placeReference(e refEntry, fresh bool) {
 	b.inbox.items[e.Dir] = append(b.inbox.items[e.Dir], item)
 	b.inbox.mu.Unlock()
 	if judged {
-		go b.judgeReference(e)
+		go b.judgeInbox(e.Dir, e.InboxID, e.Text, e.Findings)
 	}
 	if fresh {
 		b.pushActivity(activity{Dir: e.Dir, Kind: "route", Leg: "inbox", Model: "reference", Text: "queued a reference from the hub for the TUI"})
-	}
-}
-
-// judgeReference runs the inbox judge on a queued reference's data, and
-// records a hold so a restart keeps it held.
-func (b *brain) judgeReference(e refEntry) {
-	b.judgeInbox(e.Dir, e.InboxID, e.Text, e.Findings)
-	for _, it := range b.inbox.heldFor(e.Dir) {
-		if it.ID == e.InboxID {
-			refStoreSetState(e.InboxID, refStateHeld)
-			return
-		}
 	}
 }
 

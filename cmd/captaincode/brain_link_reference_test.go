@@ -251,3 +251,26 @@ func TestLinkReferenceAutoFailureIsHeld(t *testing.T) {
 	require.Eventually(t, func() bool { e := refStoreRead(); return len(e) == 1 && e[0].State == refStateHeld }, 2*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return len(b.inbox.heldFor(dir)) == 1 }, 2*time.Second, 10*time.Millisecond)
 }
+
+func TestLinkReferenceScreeningOutageSurvivesRestart(t *testing.T) {
+	b, dir := referenceFixture(t)
+	_, err := captaincode.LinkSetReferences(dir, captaincode.LinkReferencesAuto)
+	require.NoError(t, err)
+	t.Setenv("CAPTAIN_INBOX_JUDGE", "1")
+	t.Setenv("CAPTAIN_INBOX_JUDGE_LOCAL", "local-test")
+	b.judgeFn = func(captaincode.Leg, string) (captaincode.JudgeVerdict, bool) {
+		return captaincode.JudgeVerdict{}, false
+	}
+	ref := testBrainReference()
+	require.NoError(t, b.linkReferenceAccept(ref))
+	require.Eventually(t, func() bool { return len(b.inbox.heldFor(dir)) == 1 }, 3*time.Second, 10*time.Millisecond)
+	fresh := teamBrain()
+	fresh.loadReferences()
+	require.NoError(t, fresh.linkReferenceAccept(ref))
+	require.Empty(t, fresh.inbox.take(dir, ""))
+	held := fresh.inbox.heldFor(dir)
+	require.Len(t, held, 1)
+	require.Len(t, held[0].Findings, 1)
+	assert.Equal(t, "screening unavailable", held[0].Findings[0].Kind)
+	assert.Contains(t, held[0].Findings[0].Excerpt, "no injection judge could answer")
+}

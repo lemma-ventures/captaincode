@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { inboxClient, inboxDetails, inboxDisplay, type HeldMessage } from "./inbox"
+import { inboxClient, inboxDetails, inboxDisplay, inboxHoldReason, type HeldMessage } from "./inbox"
 
 const item: HeldMessage = {
   id: "in_1",
@@ -74,4 +74,11 @@ test("untrusted text cannot hide the message with terminal or direction controls
   const text = inboxDisplay("keep\x1b[2J\x07\u202ehidden\nnext\tline")
   expect(text).toBe("keep\\u001b[2J\\u0007\\u202ehidden\nnext\tline")
   expect(inboxDetails({ ...item, origin: "sender\x1b[2J", text: "text\x00" })).not.toContain("\x1b")
+})
+
+test("the hold notification shows pattern findings alongside a screening outage", () => {
+  const reason = inboxHoldReason(["instruction override", "screening unavailable"])
+  expect(reason).toContain("instruction override")
+  expect(reason).toContain("no screening model answered")
+  expect(inboxHoldReason(["screening unavailable"])).toBe("no screening model answered")
 })

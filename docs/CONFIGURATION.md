@@ -1361,8 +1361,22 @@ model families reads every sent prompt the patterns pass or flag before it
 is delivered, and holds it when any judge calls it an injection, when a
 judge fails its known-answer check, or when no judge answers (fail-closed);
 `0` delivers without it and marks each message "not screened by a model".
-`CAPTAIN_INBOX_JUDGE_LEG` picks the first judge (default: the compaction
-leg), `CAPTAIN_INBOX_JUDGE_LEGS` (comma-separated) the whole panel.
+By default Captain asks two Ollama models on this machine, `gpt-oss:20b`
+(about 14 GB) and `qwen3.6:35b-a3b-nvfp4` (about 23 GB, an MLX build for
+Apple silicon). Their weights total about 37 GB. The local panel asks both
+judges concurrently and admits one message at a time. On other hardware,
+or for a smaller panel, set `CAPTAIN_INBOX_JUDGE_LOCAL` to one or more
+compatible tags from `ollama list`, separated by commas.
+Each local call has a 60-second deadline and retries once on a call error.
+If no configured judge answers, sent prompts and hub references awaiting
+screening stay held in `captain inbox` with “no screening model answered”.
+Check the installed tags and `CAPTAIN_LOCAL_URL`. Hosted panels can screen
+multiple messages concurrently. [Ollama model tags](https://ollama.com/library/qwen3.6/tags).
+
+To opt into hosted screening, leave the local list unset and explicitly set
+`CAPTAIN_INBOX_JUDGE_LEG` (first judge) or `CAPTAIN_INBOX_JUDGE_LEGS`
+(comma-separated panel). An explicit local list takes precedence.
+
 `CAPTAIN_SENT_JAIL` (default on): a sent turn's shell commands run in the OS
 sandbox, with no network, writes in the workspace only and no credentials,
 and they are refused where no sandbox exists. `0` runs them unjailed; the

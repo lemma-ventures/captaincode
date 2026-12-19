@@ -149,9 +149,13 @@ What the brain does (`brain_inbox.go`, `pkg/captaincode/injection.go`,
   run. No model is called for this first pass.
 - **Judge panel.** What the patterns pass, or only flag, is read by models
   before the TUI gets it (`pkg/captaincode/injection_judge.go`): two judges
-  of different model families by default (the compaction leg and the first
-  active leg of another family), so one family's blind spot is not the
-  whole screen. Each judge sees the message fenced between markers built
+  from different families run locally by default. Ollama serves `gpt-oss:20b`
+  (about 14 GB) and `qwen3.6:35b-a3b-nvfp4` (about 23 GB, MLX on Apple silicon).
+  The local panel asks both judges concurrently about one message at a time.
+  On other hardware, select compatible installed tags with `CAPTAIN_INBOX_JUDGE_LOCAL`.
+  Until a configured judge answers, sent prompts and hub references that need
+  screening stay held in `captain inbox` with “no screening model answered”.
+  Each judge sees the message fenced between markers built
   from a random nonce, has no tools, and must answer a fixed JSON verdict
   that echoes a **known-answer key** given only in its instructions. A
   judge whose reply drops or changes the key was steered by the message it
@@ -162,8 +166,10 @@ What the brain does (`brain_inbox.go`, `pkg/captaincode/injection.go`,
   judge", and when no judge answers the message is held unscreened for
   `captain inbox`, not delivered. A high pattern inside backtick code
   (usually discussed, not commanded) is decided the same way.
-  `CAPTAIN_INBOX_JUDGE_LEG` picks the first judge, `CAPTAIN_INBOX_JUDGE_LEGS`
-  the whole panel, and `CAPTAIN_INBOX_JUDGE=0` turns it off - then every
+  `CAPTAIN_INBOX_JUDGE_LOCAL` selects local Ollama tags. Local failures
+  never trigger hosted calls. Explicitly setting `CAPTAIN_INBOX_JUDGE_LEG`
+  or `CAPTAIN_INBOX_JUDGE_LEGS` without local tags opts into hosted screening, which can process messages concurrently.
+  `CAPTAIN_INBOX_JUDGE=0` disables screening by models. In that case every
   delivered sent prompt says "not screened by a model". The panel runs in
   the background, so `captain send` returns at once.
 - **Hold.** A high finding holds the message: it is never submitted, the TUI
