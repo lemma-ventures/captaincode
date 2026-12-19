@@ -161,7 +161,10 @@ only when every request was priced and the charge is above $0; its
 as a sandbox worker's $0 bill does; `attached.json` still has its sources.
 Otherwise it charges
 `committed_usd` as `estimated`, with `price_source` `shield-committed`, as a
-sandbox worker does. With neither, the cost is `unknown`. Attached mode refuses
+sandbox worker does. With neither, the cost is `unknown`. Captain takes only the sources `provider` and
+`list_price`, amounts of $0 or more and under $1,000, as Shield writes them,
+and a `charged_usd` that is the sum of `charged_by_source`; any other value in
+`attached.json` leaves the cost `unknown`. Attached mode refuses
 a strict dollar cap, so the gateway Shield's own cap, if any, is not the task's.
 
 For new sequential CLI and HTTP tasks, `AttemptState.openshell` stores `run_dir`,

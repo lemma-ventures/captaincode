@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,7 +75,7 @@ type attachedShield struct {
 // leaves the cost unknown.
 func (s *attachedShield) cost(res *Result) {
 	switch {
-	case s == nil:
+	case s == nil || !s.valid():
 	case s.Requests > 0 && s.PricedResponses == s.Requests:
 		res.CostUSD = s.ChargedUSD
 		res.CostSource = "shield:" + strings.Join(slices.Sorted(maps.Keys(s.ChargedBySource)), "+")
@@ -83,7 +84,33 @@ func (s *attachedShield) cost(res *Result) {
 	}
 }
 
+// valid reports whether the account holds only what attached.py writes:
+// the two sources Shield prices by, amounts of 0 or more and under 1000, as
+// response.py accepts, and a total that is the sum of its sources. attached.json comes from the pilot checkout, and a
+// price source reaches the ledger, so anything else leaves the cost unknown.
+func (s *attachedShield) valid() bool {
+	amount := func(usd float64) bool { return usd >= 0 && usd < 1000 }
+	if s.Requests < 0 || s.Refused < 0 || s.PricedResponses < 0 || s.PricedResponses > s.Requests || !amount(s.ChargedUSD) {
+		return false
+	}
+	var sum float64
+	for source, usd := range s.ChargedBySource {
+		if (source != "provider" && source != "list_price") || !amount(usd) {
+			return false
+		}
+		sum += usd
+	}
+	// attached.py rounds the total and each source to a micro-dollar.
+	if math.Abs(sum-s.ChargedUSD) > 1e-6*float64(len(s.ChargedBySource)+1) {
+		return false
+	}
+	return s.CommittedUSD == nil || amount(*s.CommittedUSD)
+}
+
 func (s *attachedShield) summary() string {
+	if !s.valid() {
+		return "Shield: the Shield account in attached.json is not valid, so the cost is unknown"
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Shield: %d model requests, %d refused, %d priced: $%.4f charged", s.Requests, s.Refused, s.PricedResponses, s.ChargedUSD)
 	sources := slices.Sorted(maps.Keys(s.ChargedBySource))

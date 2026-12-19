@@ -32,6 +32,16 @@ SHIELDS = {
                    "charged_by_source": {"provider": 0.01, "list_price": 0.02}, "committed_usd": 0.03},
     "priced-zero": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0,
                     "charged_by_source": {"provider": 0}, "committed_usd": None},
+    "forged-source": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0.02,
+                      "charged_by_source": {"invoice": 0.02}, "committed_usd": None},
+    "forged-charge": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 5000,
+                      "charged_by_source": {"provider": 5000}, "committed_usd": None},
+    "forged-total": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 1500,
+                     "charged_by_source": {"provider": 750, "list_price": 750}, "committed_usd": None},
+    "mismatched-total": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0.5,
+                         "charged_by_source": {"provider": 0.02}, "committed_usd": None},
+    "forged-commitment": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
+                          "charged_by_source": {"provider": 0.01}, "committed_usd": 2000},
     "unpriced": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
                  "charged_by_source": {"provider": 0.01}, "committed_usd": None},
 }
@@ -181,6 +191,13 @@ func TestAttachedOpenShellKeepsChargesApartFromCommitments(t *testing.T) {
 		{"list-price", "shield:list_price+provider", "$0.0300 charged (list_price $0.0200, provider $0.0100)", 0.03, 0, UsageMeasured},
 		{"kept-reservation", "shield-committed", "$0.5100 committed against its cap", 0, 0.51, UsageEstimated},
 		{"unpriced", "", "1 unpriced", 0, 0, UsageUnknown},
+		// attached.json is the pilot checkout's word: a source or amount Shield
+		// never writes makes the cost unknown, and reaches no record.
+		{"forged-source", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
+		{"forged-charge", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
+		{"forged-total", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
+		{"mismatched-total", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
+		{"forged-commitment", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
 		// A $0 bill is not recorded as measured, as for a sandbox worker.
 		{"priced-zero", "", "2 priced: $0.0000 charged (provider)", 0, 0, UsageUnknown},
 	} {
@@ -191,6 +208,7 @@ func TestAttachedOpenShellKeepsChargesApartFromCommitments(t *testing.T) {
 			assert.InDelta(t, tc.cost, res.CostUSD, 1e-9)
 			assert.InDelta(t, tc.committed, res.CostCommitted, 1e-9)
 			assert.Contains(t, res.Text, tc.summary)
+			assert.NotContains(t, res.Text, "invoice")
 			usage := OpenShellUsage(res)
 			assert.Equal(t, tc.status, usage.CostStatus)
 			assert.Equal(t, tc.source, usage.PriceSource)
