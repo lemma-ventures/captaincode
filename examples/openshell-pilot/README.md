@@ -548,10 +548,9 @@ Shield enforces the same share. Shield holds it request by request:
   the worker's own function tools, text, and images sent in the request. A
   plugin, a server tool, a file or URL part, a model variant such as `:online`,
   or any field not on that list keeps the reservation, and the request's audit
-  row says `tokens_only: false`.
-- On the `anthropic` lanes Shield prices
-  the reply's own token counts at the profile's list prices, with every cache
-  write at the one-hour rate. A reply keeps the whole reservation, and its audit
+  row says `tokens_only: false`. Anything else keeps the whole reservation.
+- On the `anthropic` lanes Shield prices the reply's own token counts at the
+  profile's list prices, with every cache write at the one-hour rate. A reply keeps the whole reservation, and its audit
   row says why, unless it names the pinned model on the standard tier and its
   usage holds only known keys: valid counts, no paid server tools, no extra
   iterations and cache writes that add up. Only the request fields listed in

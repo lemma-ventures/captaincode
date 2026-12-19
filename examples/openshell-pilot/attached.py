@@ -234,8 +234,11 @@ def shield_usage(audit, sandbox_id):
     It is an upper bound, never a bill. None when Shield has no cap, or when its
     reservations do not add up.
 
-    A blocked delivery's row keeps the settled amount but not the price behind
-    it, so its response counts as unpriced."""
+    A request a capped Shield refunded, because the provider turned it away
+    with HTTP 429, is priced at $0 under the source "rate_limited": Shield
+    settled it at zero and says so in the row. A blocked delivery's row keeps
+    the settled amount but not the price behind it, so its response counts as
+    unpriced."""
     if not audit or not sandbox_id:
         return None
     try:
@@ -244,12 +247,17 @@ def shield_usage(audit, sandbox_id):
         return None
     mine = [row for row in rows if isinstance(row, dict) and row.get("sandbox_id") == sandbox_id]
     responses = [row for row in mine if row.get("phase") == "response"]
-    priced = [row["usage"] for row in responses if isinstance(row.get("usage"), dict)
-              and type(row["usage"].get("cost")) in (int, float) and 0 <= row["usage"]["cost"] < 1000]
+    priced = []  # (source, cost) for each priced response
+    for row in responses:
+        usage = row.get("usage")
+        if isinstance(usage, dict) and type(usage.get("cost")) in (int, float) and 0 <= usage["cost"] < 1000:
+            priced.append((usage.get("cost_source") if isinstance(usage.get("cost_source"), str) else "provider",
+                           usage["cost"]))
+        elif row.get("rate_limited") is True and type(row.get("settled_usd")) in (int, float) and row["settled_usd"] == 0:
+            priced.append(("rate_limited", 0))
     by_source = {}
-    for usage in priced:
-        source = usage.get("cost_source") if isinstance(usage.get("cost_source"), str) else "provider"
-        by_source[source] = by_source.get(source, 0) + usage["cost"]
+    for source, cost in priced:
+        by_source[source] = by_source.get(source, 0) + cost
     committed = None
     if any("reservation" in row for row in mine):
         try:

@@ -57,7 +57,8 @@ type openShellAttachedReport struct {
 // attachedShield is attached.py's account of the sandbox's rows in Shield's
 // audit. ChargedUSD is what priced responses cost, by source: "provider" for
 // the provider's usage.cost, "list_price" for Shield's price of an Anthropic
-// reply's token counts. CommittedUSD is what a capped Shield holds against its
+// reply's token counts, "rate_limited" at $0 for requests a capped Shield
+// refunded because the provider turned them away with HTTP 429. CommittedUSD is what a capped Shield holds against its
 // cap, kept reservations included: an upper bound, not a bill. It is nil when
 // Shield has no cap.
 type attachedShield struct {
@@ -84,10 +85,11 @@ func (s *attachedShield) cost(res *Result) {
 	}
 }
 
-// valid reports whether the account holds only what attached.py writes:
-// the two sources Shield prices by, amounts of 0 or more and under 1000, as
-// response.py accepts, and a total that is the sum of its sources. attached.json comes from the pilot checkout, and a
-// price source reaches the ledger, so anything else leaves the cost unknown.
+// valid reports whether the account holds only what attached.py writes: the
+// three sources Shield prices by, with "rate_limited" at 0 only, amounts of 0
+// or more and under 1000, as response.py accepts, and a total that is the sum
+// of its sources. attached.json comes from the pilot checkout, and a price
+// source reaches the ledger, so anything else leaves the cost unknown.
 func (s *attachedShield) valid() bool {
 	amount := func(usd float64) bool { return usd >= 0 && usd < 1000 }
 	if s.Requests < 0 || s.Refused < 0 || s.PricedResponses < 0 || s.PricedResponses > s.Requests || !amount(s.ChargedUSD) {
@@ -95,7 +97,9 @@ func (s *attachedShield) valid() bool {
 	}
 	var sum float64
 	for source, usd := range s.ChargedBySource {
-		if (source != "provider" && source != "list_price") || !amount(usd) {
+		// Shield settles a request it refunded after a 429 at zero, never more.
+		if (source != "provider" && source != "list_price" && source != "rate_limited") || !amount(usd) ||
+			(source == "rate_limited" && usd != 0) {
 			return false
 		}
 		sum += usd

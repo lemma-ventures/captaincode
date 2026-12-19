@@ -44,6 +44,14 @@ SHIELDS = {
                           "charged_by_source": {"provider": 0.01}, "committed_usd": 2000},
     "unpriced": {"requests": 2, "refused": 0, "priced_responses": 1, "charged_usd": 0.01,
                  "charged_by_source": {"provider": 0.01}, "committed_usd": None},
+    # A capped gateway Shield refunded one request the provider turned away with HTTP 429.
+    "rate-limited": {"requests": 3, "refused": 0, "priced_responses": 3, "charged_usd": 0.03,
+                     "charged_by_source": {"provider": 0.01, "list_price": 0.02, "rate_limited": 0}, "committed_usd": 0.03},
+    "all-rate-limited": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0,
+                         "charged_by_source": {"rate_limited": 0}, "committed_usd": 0},
+    # Shield settles a refund at zero, so a refund with an amount is not Shield's.
+    "forged-refund": {"requests": 2, "refused": 0, "priced_responses": 2, "charged_usd": 0.02,
+                      "charged_by_source": {"provider": 0.01, "rate_limited": 0.01}, "committed_usd": None},
 }
 if mode == "no-report":
     sys.exit(2)
@@ -194,6 +202,12 @@ func TestAttachedOpenShellKeepsChargesApartFromCommitments(t *testing.T) {
 		{"list-price", "shield:list_price+provider", "$0.0300 charged (list_price $0.0200, provider $0.0100)", 0.03, 0, UsageMeasured},
 		{"kept-reservation", "shield-committed", "$0.5100 committed against its cap", 0, 0.51, UsageEstimated},
 		{"unpriced", "", "1 unpriced", 0, 0, UsageUnknown},
+		// A request Shield refunded after a 429 is priced at $0, under its own source.
+		{"rate-limited", "shield:list_price+provider+rate_limited",
+			"3 priced: $0.0300 charged (list_price $0.0200, provider $0.0100, rate_limited $0.0000)", 0.03, 0, UsageMeasured},
+		// Every request refunded is a $0 turn, which reads as unknown like any other.
+		{"all-rate-limited", "", "2 priced: $0.0000 charged (rate_limited)", 0, 0, UsageUnknown},
+		{"forged-refund", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},
 		// attached.json is the pilot checkout's word: a source or amount Shield
 		// never writes makes the cost unknown, and reaches no record.
 		{"forged-source", "", "attached.json is not valid, so the cost is unknown", 0, 0, UsageUnknown},

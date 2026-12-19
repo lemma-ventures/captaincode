@@ -149,22 +149,30 @@ Shield's audit rows for that sandbox and keeps two amounts apart:
 
 - `charged_usd` is what the priced responses cost, and `charged_by_source` says
   where each part came from: `provider` for the provider's own `usage.cost`,
-  `list_price` for Shield's price of an Anthropic reply's token counts.
-  `priced_responses` says how many of the `requests` that covers.
+  `list_price` for Shield's price of an Anthropic reply's token counts, and
+  `rate_limited` at $0 for requests a capped Shield refunded because the
+  provider turned them away with HTTP 429 (their rows say `rate_limited` and
+  `settled_usd` 0). An uncapped Shield marks no refunds, so there a 429 reply
+  counts as unpriced. `priced_responses` says how many of the `requests` that
+  covers.
 - `committed_usd` is what a capped Shield holds against its cap: each request at
-  its bill once a priced response settled it, else at its whole reservation. It
+  its bill once a priced response settled it, at zero once Shield refunded it
+  after a 429, else at its whole reservation. It
   is an upper bound, not a bill, and `null` when Shield has no cap. A blocked
   delivery keeps its settled amount here, and counts as unpriced.
 
 The attempt's `call` charge in `state.json` reads `measured` with `charged_usd`
 only when every request was priced and the charge is above $0; its
 `price_source` is `shield:` and the sources joined by `+`, such as
-`shield:provider`. A turn priced at $0 in all reads `unknown`, with no source,
-as a sandbox worker's $0 bill does; `attached.json` still has its sources.
+`shield:provider` or `shield:provider+rate_limited`. A turn priced at $0 in all
+reads `unknown`, with no source, as a sandbox worker's $0 bill does, and so does
+one whose every request was refunded after a 429; `attached.json` still has its
+sources.
 Otherwise it charges
 `committed_usd` as `estimated`, with `price_source` `shield-committed`, as a
-sandbox worker does. With neither, the cost is `unknown`. Captain takes only the sources `provider` and
-`list_price`, amounts of $0 or more and under $1,000, as Shield writes them,
+sandbox worker does. With neither, the cost is `unknown`. Captain takes only the
+sources `provider`, `list_price` and `rate_limited`, the last at $0 only, amounts
+of $0 or more and under $1,000, as Shield writes them,
 and a `charged_usd` that is the sum of `charged_by_source`; any other value in
 `attached.json` leaves the cost `unknown`. Attached mode refuses
 a strict dollar cap, so the gateway Shield's own cap, if any, is not the task's.

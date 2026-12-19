@@ -600,6 +600,41 @@ class AttachedTests(unittest.TestCase):
         self.assertEqual(usage["charged_by_source"], {"provider": 0.25, "list_price": 0.125})
         self.assertEqual((usage["requests"], usage["priced_responses"], usage["charged_usd"]), (4, 2, 0.375))
 
+    def test_a_request_shield_refunded_after_a_429_is_priced_at_zero(self):
+        # A capped Shield settles a request the provider turned away with HTTP
+        # 429 at zero and says rate_limited. The reply has no usage.cost, but
+        # its price is known: nothing.
+        priced = [{"sandbox_id": "sb-1", "reservation": "r1", "reserved_usd": 0.5},
+                  {"sandbox_id": "sb-1", "phase": "response", "reservation": "r1", "settled_usd": 0.01,
+                   "usage": {"cost": 0.01}}]
+        refunded = [{"sandbox_id": "sb-1", "reservation": "r2", "reserved_usd": 0.4},
+                    {"sandbox_id": "sb-1", "phase": "response", "reservation": "r2", "settled_usd": 0.0,
+                     "rate_limited": True, "upstream_error": {"type": "rate_limit"}}]
+        usage = self.shield_usage(priced + refunded)
+        self.assertEqual({key: usage[key] for key in ["requests", "responses", "priced_responses", "charged_usd",
+                                                       "charged_by_source", "committed_usd"]},
+                         {"requests": 2, "responses": 2, "priced_responses": 2, "charged_usd": 0.01,
+                          "charged_by_source": {"provider": 0.01, "rate_limited": 0}, "committed_usd": 0.01})
+        # Every request turned away: priced, at $0 in all. Captain reads that as unknown.
+        usage = self.shield_usage(refunded)
+        self.assertEqual((usage["requests"], usage["priced_responses"], usage["charged_usd"], usage["charged_by_source"]),
+                         (1, 1, 0, {"rate_limited": 0}))
+
+    def test_only_a_refund_shield_made_is_priced_at_zero(self):
+        request = {"sandbox_id": "sb-1", "reservation": "r1", "reserved_usd": 0.5}
+        refund = {"sandbox_id": "sb-1", "phase": "response", "reservation": "r1", "settled_usd": 0.0, "rate_limited": True}
+        for change in [{"settled_usd": 0.5},  # a kept reservation is not a refund
+                       {"rate_limited": False}, {"rate_limited": "true"}, {"rate_limited": 1},
+                       {"settled_usd": False}, {"settled_usd": "0"}, {"settled_usd": None},
+                       {"phase": "response_blocked"}]:
+            with self.subTest(change=change):
+                usage = self.shield_usage([request, dict(refund, **change)])
+                self.assertEqual((usage["priced_responses"], usage["charged_by_source"]), (0, {}))
+        unmarked = dict(refund)
+        del unmarked["rate_limited"]
+        usage = self.shield_usage([request, unmarked])
+        self.assertEqual((usage["priced_responses"], usage["charged_by_source"]), (0, {}), "settled at zero is not enough")
+
     def test_an_audit_that_does_not_add_up_reports_no_commitment(self):
         rows = [{"sandbox_id": "sb-1", "phase": "response", "reservation": "r9", "settled_usd": 0.1}]
         self.assertIsNone(self.shield_usage(rows)["committed_usd"])
