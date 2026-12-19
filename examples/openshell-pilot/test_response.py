@@ -160,6 +160,9 @@ class TokensOnlyTests(unittest.TestCase):
         document = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}}
         for name, body in [
                 ("plugins", {"plugins": [{"id": "web"}]}), ("web search options", {"web_search_options": {}}),
+                # OpenRouter runs the web plugin for a model ending in :online.
+                ("online model", {"model": "openai/gpt-oss-120b:online"}),
+                ("any model variant", {"model": "openai/gpt-oss-120b:nitro"}), ("no model", {"model": None}),
                 ("MCP servers", {"mcp_servers": [{"type": "url", "url": "https://example.com"}]}),
                 ("container", {"container": "c"}), ("fast mode", {"speed": "fast"}),
                 ("OpenRouter server tool", {"tools": [{"type": "openrouter:web_search"}]}),

@@ -531,6 +531,24 @@ class ShieldTests(unittest.TestCase):
                 restarted = m.Shield(service.binary, self.signer.public_key(), service.audit, service.model, "cerebras", 0.5)
                 self.assertAlmostEqual(restarted.committed, reserved)
 
+    def test_a_rate_limited_request_to_an_online_model_keeps_its_reservation(self):
+        # A lane an operator names with OpenRouter's :online suffix runs a
+        # billed web search with every request, so a 429 may follow a charge.
+        import profiles
+        online = dict(profiles.PROFILES["cerebras"], model="openai/gpt-oss-120b:online")
+        with patch.dict(profiles.PROFILES, {"cerebras-online": online}):
+            service = self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                              online["model"], "cerebras-online", 0.5)
+            request = self.lane_request("r-1")
+            result = service.EvaluateHttpRequest(request, self.context())
+            self.assertEqual((result.decision, json.loads(result.body)["model"]), (1, online["model"]))
+            reserved = self.rows()[-1]["reserved_usd"]
+            self.assertIs(self.rows()[-1]["tokens_only"], False)
+            self.error_reply(request, 429, {"error": {"code": 429, "message": "Rate limit exceeded"}})
+        self.assertAlmostEqual(service.committed, reserved)
+        self.assertEqual(self.rows()[-1]["settled_usd"], reserved)
+        self.assertNotIn("rate_limited", self.rows()[-1])
+
     def test_a_rate_limited_request_of_a_worker_session_gives_its_reservation_back(self):
         # What a worker sends mid-session: its own tools, earlier calls and
         # their results, text parts and reasoning. All of it is model tokens.

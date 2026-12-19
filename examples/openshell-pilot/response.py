@@ -86,6 +86,9 @@ TOKENS_ONLY_PARTS = {
     "tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
 }
 RESULT_PARTS = {kind: TOKENS_ONLY_PARTS[kind] for kind in ("text", "image")}
+# A model id with a `:` suffix names a variant, and OpenRouter's `:online` runs
+# a billed web search with each request. No lane names a variant, so none passes.
+MODEL_VARIANT = ":"
 # The worker's own tools: a Chat Completions function, a legacy function, or a
 # Messages client tool, which has no type or the type "custom".
 FUNCTION_TOOL = {"type", "function"}
@@ -97,6 +100,8 @@ def tokens_only(body):
     """Whether a request asks the provider for nothing it bills apart from the
     model's tokens, so a rate limit that turned it away cost nothing."""
     if type(body) is not dict or not set(body) <= TOKENS_ONLY_FIELDS:
+        return False
+    if type(body.get("model")) is not str or MODEL_VARIANT in body["model"]:
         return False
     tools, functions, messages = body.get("tools", []), body.get("functions", []), body.get("messages", [])
     if type(tools) is not list or type(functions) is not list or type(messages) is not list:

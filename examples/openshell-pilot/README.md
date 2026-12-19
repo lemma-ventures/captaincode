@@ -543,8 +543,9 @@ Shield enforces the same share. Shield holds it request by request:
   away with HTTP 429 and an error alone settles at zero, and its audit row says
   `rate_limited`, but only if the request asked for the model's tokens alone:
   the worker's own function tools, text, and images sent in the request. A
-  plugin, a server tool, a file or URL part, or any field not on that list keeps
-  the reservation, and the request's audit row says `tokens_only: false`.
+  plugin, a server tool, a file or URL part, a model variant such as `:online`,
+  or any field not on that list keeps the reservation, and the request's audit
+  row says `tokens_only: false`.
   Anything else keeps the whole reservation. A bill above its
   reservation stops the Shield and fails the worker. A restarted Shield rebuilds
   its committed total from the fsync'd audit.
