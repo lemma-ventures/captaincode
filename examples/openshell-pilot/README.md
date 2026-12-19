@@ -706,7 +706,8 @@ JSON teams express the same contract with `"mode": "review"`, `"allowed": []`,
 recovery and fresh-sandbox verification still run. Any exported edit is refused.
 Review findings are saved as `answer.txt`; passing checks is not a model approval.
 It holds at most 8,192 bytes of UTF-8: a longer answer keeps its end, cut on a
-character boundary, after a `[cut N bytes]` line.
+character boundary, after a `[cut N bytes]` line. A review that passes with an
+empty or blank answer fails, since it delivered no findings.
 A review-only workflow keeps checksum-bound evidence and prints nothing to apply.
 
 The review qualification runs an edit followed by a review, checks identical

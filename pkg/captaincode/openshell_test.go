@@ -681,6 +681,50 @@ func TestOpenShellAnswerAtTheByteLimit(t *testing.T) {
 	assert.Equal(t, []string{"a.txt"}, run.Integrated.ChangedFiles, "only the delivered task lands")
 }
 
+// A review's answer is its findings, so a review that passes with a blank
+// answer has delivered nothing and fails. An edit delivers its verified patch:
+// one whose worker wrote no report still lands, and the director's brief says
+// the report is missing rather than showing a blank.
+func TestOpenShellBlankAnswerFailsAReviewOnly(t *testing.T) {
+	r := newFakeOpenShell(t)
+	var seen map[string]Contender
+	r.DirectorName = "fake"
+	r.Director = func(_ context.Context, _ string, contenders map[string]Contender) (Ruling, error) {
+		seen = contenders
+		return Ruling{Winner: "e2", Reason: "either will do"}, nil
+	}
+	team := OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("r1", "cerebras", `{"answer":""}`, "a"),
+		fakeOpenShellTask("r2", "cerebras", `{"answer":" \n\t\n"}`, "a"),
+		fakeOpenShellTask("r3", "cerebras", `{"answer":"\nno findings; check a passes"}`, "a"),
+		fakeOpenShellTask("e1", "cerebras", `{"write":{"a.txt":"a1\n"},"answer":""}`, "a", "a.txt"),
+		fakeOpenShellTask("e2", "cerebras", `{"write":{"b.txt":"b2\n"},"answer":"  \n"}`, "b", "b.txt"),
+		fakeOpenShellTask("e3", "cerebras", `{"write":{"b.txt":"b3\n"}}`, "b", "b.txt"),
+	}}
+	for i := range team.Tasks[:3] {
+		team.Tasks[i].Mode, team.Tasks[i].Allowed = "review", nil
+	}
+	run, err := r.RunTeam(context.Background(), team)
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 6)
+
+	for _, res := range run.Tasks[:2] {
+		assert.Equal(t, OpenShellFailed, res.Outcome, res.Task)
+		assert.Equal(t, "openshell: the review passed but produced no answer; record "+res.State, res.Error, res.Task)
+		assert.FileExists(t, filepath.Join(res.State, "answer.txt"), "the failed review's state is kept")
+	}
+	assert.Equal(t, OpenShellUnchanged, run.Tasks[2].Outcome, run.Tasks[2].Error)
+	assert.Equal(t, "\nno findings; check a passes", run.Tasks[2].answer, "an answer blank only at its start is delivered")
+
+	assert.Equal(t, OpenShellLanded, run.Tasks[3].Outcome, "an edit without a report still lands: %s", run.Tasks[3].Error)
+	assert.Equal(t, "", run.Tasks[3].answer)
+	assert.Equal(t, OpenShellLanded, run.Tasks[4].Outcome, run.Tasks[4].Error)
+	assert.Equal(t, OpenShellDropped, run.Tasks[5].Outcome)
+	require.Contains(t, seen, "e2")
+	assert.True(t, strings.HasSuffix(seen["e2"].Text, "The worker's own report (unverified):\n(the worker wrote no report)"), seen["e2"].Text)
+	assert.Contains(t, seen["e3"].Text, "The worker's own report (unverified):\nargs=", "a report is passed on as written")
+}
+
 // A symlinked answer.txt is refused unread, whatever it points at, so the
 // error must not report the size of the file behind the link.
 func TestOpenShellSymlinkedAnswerIsUnreadable(t *testing.T) {

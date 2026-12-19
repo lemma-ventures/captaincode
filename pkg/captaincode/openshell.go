@@ -1082,6 +1082,11 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 		// the state of a failed task, and the file with it.
 		return openShellAnswerError(answerFile, err, "task", "the task")
 	}
+	if t.Mode == "review" && strings.TrimSpace(string(answer)) == "" {
+		// A review's findings are its answer: a blank one delivered nothing.
+		// An edit delivers its verified patch, so it lands without a report.
+		return fmt.Errorf("openshell: the review passed but produced no answer; record %s", state)
+	}
 	res.answer = string(answer)
 	verifyLog, _ := readOpenShellFile(filepath.Join(state, "recovery-verify.log"), openShellFileLimit)
 
@@ -1291,8 +1296,12 @@ func (r *OpenShellRunner) arbitrate(ctx context.Context, teamID string, group []
 		if rep := res.Report; rep != nil && rep.WorkerAttempts != nil {
 			evidence += fmt.Sprintf("; %d worker attempt(s); inference %s", *rep.WorkerAttempts, rep.Inference)
 		}
+		report := res.answer
+		if strings.TrimSpace(report) == "" {
+			report = "(the worker wrote no report)"
+		}
 		contenders[m.Worker] = Contender{Leg: Leg(m.Leg), Files: m.ChangedFiles, Evidence: evidence,
-			Text: "Patch:\n" + truncateStr(string(diff), 2000) + "\n\nThe worker's own report (unverified):\n" + res.answer}
+			Text: "Patch:\n" + truncateStr(string(diff), 2000) + "\n\nThe worker's own report (unverified):\n" + report}
 	}
 	for f := range files {
 		ruling.Files = append(ruling.Files, f)

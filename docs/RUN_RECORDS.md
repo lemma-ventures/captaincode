@@ -228,7 +228,11 @@ last bytes within that limit, cut on a character boundary, after a first line
 such as `[cut 1234 bytes]`. A task whose answer is missing, unreadable or longer
 fails instead of landing without it. For an answer that is too long the error
 gives its size, the limit and the file's path; otherwise it gives the read error
-and the task's record folder, which is kept. An attached turn's answer is not
+and the task's record folder, which is kept. A review whose answer is empty or
+only whitespace fails too, with its record folder: its findings are what it
+delivers. An edit whose worker wrote no report still lands, because its
+verified patch is what it delivers; if it meets a conflict, the director's
+brief says "(the worker wrote no report)". An attached turn's answer is not
 cut, and fails the turn the same way.
 
 ## Tool inputs and prompts, exactly
