@@ -214,6 +214,11 @@ handoff label it **verified unchanged snapshot** and offer nothing to apply.
 An edit followed by a review still exports the earlier edits against the original
 revision. Review text is evidence to read, not an automated approval gate.
 
+Captain reads a passing task's `answer.txt` whole, up to 8,192 bytes. A task
+whose answer is missing, unreadable or longer fails instead of landing without
+it. The error gives the answer's size, the limit and the path of the file,
+which stays in the failed task's kept state directory.
+
 ## Tool inputs and prompts, exactly
 
 Two things used to be cut short. Both are recorded in full now.

@@ -1058,9 +1058,15 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 	if !slices.Equal(files, sortedCopy(e.ChangedFiles)) {
 		return errors.New("export: the patch changes other files than the report lists")
 	}
-	if answer, err := readOpenShellFile(filepath.Join(state, "answer.txt"), openShellAnswerLimit); err == nil {
-		res.answer = string(answer)
+	answerFile := filepath.Join(state, "answer.txt")
+	answer, err := readOpenShellFile(answerFile, openShellAnswerLimit)
+	if err != nil {
+		// A passing task without its answer is not a success. The answer is
+		// not cut here, which could drop what matters, nor lost: runTask keeps
+		// the state of a failed task, and the file with it.
+		return taskAnswerError(answerFile, err)
 	}
+	res.answer = string(answer)
 	verifyLog, _ := readOpenShellFile(filepath.Join(state, "recovery-verify.log"), openShellFileLimit)
 
 	r.landing.Lock()
@@ -1089,6 +1095,16 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 	m.RecordCheck(t.Verify, e.Verify.ExitCode, true, string(verifyLog))
 	res.Manifest, res.worktree = &m, wt
 	return nil
+}
+
+// taskAnswerError says why a passing task's answer was not delivered and
+// where it is.
+func taskAnswerError(file string, err error) error {
+	if info, statErr := os.Stat(file); statErr == nil && info.Mode().IsRegular() && info.Size() > openShellAnswerLimit {
+		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a task, and was not delivered; read it in %s",
+			info.Size(), openShellAnswerLimit, file)
+	}
+	return fmt.Errorf("openshell: the task passed but its answer could not be read (%v); record %s", err, filepath.Dir(file))
 }
 
 // checkOpenShellPatch returns the files a patch changes, sorted, when it holds
