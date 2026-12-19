@@ -63,6 +63,75 @@ KEPT = {
        for name, (route, served_by) in LANES.items()},
 }
 KEPT["nim"]["source"] = "kept"
+# Claude through OpenRouter. OpenRouter lists Claude ZDR endpoints only on
+# Amazon Bedrock and Google Vertex, not on Anthropic directly, so a route of
+# "anthropic" with zdr would match nothing. Ceilings are list prices per
+# million tokens on 13 December 2026.
+CLAUDE = {"model": "anthropic/claude-sonnet-5.5", "output": 16384, "context": 1000000, "ceiling": (2.0, 10.0)}
+KEPT.update({name: dict(OPENROUTER, **CLAUDE, route=route, served_by=served_by, source="kept")
+             for name, (route, served_by) in {"claude-bedrock": ("amazon-bedrock", "Amazon Bedrock"),
+                                               "claude-vertex": ("google-vertex/global", "Google")}.items()})
+
+# Claude from Anthropic's own API. No fallback model is allowed. There is no
+# per-request retention flag on this route: zero data retention is a setting
+# of the Anthropic organisation, which the operator confirms before a run.
+# List price per million tokens on 13 December 2026.
+KEPT["anthropic"] = {
+    "model": "claude-sonnet-5-5", "host": "api.anthropic.com", "base_path": "/v1", "path": "/messages",
+    "api": "anthropic", "key_env": "ANTHROPIC_API_KEY", "file": "anthropic.yaml", "type": "captain-anthropic-pilot",
+    "output": 16384, "context": 1000000, "ceiling": (2.0, 10.0), "served_by": "Anthropic", "source": "kept",
+    # Cache read and cache write per million tokens. Writes are priced at the
+    # one-hour rate (twice input), the dearer of the two, so a bill is never low.
+    "cache": (0.10, 4.0),
+}
+# The same lane with Claude Opus 5.5 (13 December 2026 list price). Shield runs
+# one profile, so a Shield on this one refuses every other model, Sonnet included.
+KEPT["anthropic-opus"] = dict(KEPT["anthropic"], model="claude-opus-5-5", ceiling=(4.0, 20.0), cache=(0.20, 8.0))
+# Kimi K3.1 Pro through OpenRouter on Fireworks only, with zero data retention
+# and no fallbacks. OpenRouter listed four Fireworks ZDR endpoints for it on 13
+# December 2026, at 1.00/5.00 to 2.50/12.50 per million tokens; the ceiling is
+# the "fireworks" list price (2.00/10.00) plus a quarter, as the catalog does.
+KEPT["kimi-pro-fireworks"] = dict(OPENROUTER, model="moonshotai/kimi-k3.1-pro", route="fireworks",
+                                  served_by="Fireworks", context=1048576, ceiling=(2.5, 12.5), source="kept")
+# The only request fields a lane forwards. Any other may change the price
+# (fast mode is twice the standard one the reservation assumes), run extra
+# billed iterations, pick another model, or reach the network at the provider,
+# outside the sandbox's policy. A list of refused fields missed `speed`, and
+# would miss the next one. A worker that starts sending a new field is refused
+# until the field is added here.
+ANTHROPIC_FIELDS = frozenset((
+    "model", "max_tokens", "messages", "system", "stream", "stop_sequences", "metadata", "temperature", "top_p",
+    "top_k", "thinking", "output_config", "tools", "tool_choice", "cache_control"))
+# `provider` is replaced whole by the lane's own.
+OPENROUTER_FIELDS = frozenset((
+    "model", "max_tokens", "messages", "stream", "stream_options", "stop", "seed", "temperature", "top_p", "top_k",
+    "frequency_penalty", "presence_penalty", "reasoning", "reasoning_effort", "response_format", "tools",
+    "tool_choice", "parallel_tool_calls", "functions", "function_call", "usage", "user", "provider"))
+# The same for what a message holds. A message can define a server tool, name a
+# file or give a URL that the provider fetches, each outside the sandbox's policy
+# and at a cost the request's size does not show. Each block type names the keys
+# it may have. OpenCode repeats `caller` from a reply's tool call.
+ANTHROPIC_BLOCKS = {
+    "text": {"type", "text", "cache_control"},
+    "image": {"type", "source", "cache_control"},
+    "thinking": {"type", "thinking", "signature"},
+    "redacted_thinking": {"type", "data"},
+    "tool_use": {"type", "id", "name", "input", "caller", "cache_control"},
+    "tool_result": {"type", "tool_use_id", "content", "is_error", "cache_control"},
+}
+# What a tool result may hold. No documents: a PDF's pages bound its price, and
+# its size does not bound its pages.
+RESULT_BLOCKS = {kind: ANTHROPIC_BLOCKS[kind] for kind in ("text", "image")}
+# OpenCode sends these lanes a note in place of any image or PDF.
+OPENROUTER_BLOCKS = {"text": {"type", "text", "cache_control"}}
+OPENROUTER_MESSAGE = {"role", "content", "name", "reasoning", "reasoning_content", "tool_calls", "tool_call_id",
+                      "cache_control"}
+# The most tokens Anthropic counts for one image; a larger one is scaled down.
+# A blank image is far fewer bytes than that.
+IMAGE_TOKENS = 4784
+# Anthropic bills inference in the US at 1.1 times the list price, and a
+# workspace can make that its default for requests that do not say where.
+US_INFERENCE = 1.1
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 MODEL = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._:-]*")
@@ -124,6 +193,11 @@ def load_catalog(path=None):
 
 
 PROFILES = {**KEPT, **load_catalog()}
+
+
+def endpoint(selected):
+    """The one path Shield accepts for a profile."""
+    return selected["base_path"] + selected.get("path", "/chat/completions")
 
 
 def profile(name):
@@ -348,9 +422,33 @@ def pin_request(body, name, capped=False):
     selected = profile(name)
     if capped and "ceiling" not in selected:
         raise ValueError("a strict cost cap needs a priced lane")
-    if "route" in selected:
-        if body.get("model") != selected["model"] or any(key in body for key in ("models", "route")):
+    if selected.get("api") == "anthropic":
+        if body.get("model") != selected["model"]:
             raise ValueError("request does not name the pinned model")
+        if not set(body) <= ANTHROPIC_FIELDS:
+            raise ValueError("request has a field this lane does not forward")
+        tools = body.get("tools", [])
+        # Server tools (web fetch, code execution) run at the provider, outside
+        # the sandbox's network policy. Only the worker's own tools pass.
+        if type(tools) is not list or any(type(tool) is not dict or tool.get("type", "custom") != "custom"
+                                          for tool in tools):
+            raise ValueError("only client tools are allowed")
+        check_blocks(body.get("system", ""), {"text": ANTHROPIC_BLOCKS["text"]})
+        check_messages(body, ("user", "assistant"), {"role", "content"}, ANTHROPIC_BLOCKS)
+        maximum = body.get("max_tokens")
+        if type(maximum) is not int or maximum < 1:
+            raise ValueError("invalid token limit")
+        return dict(body, max_tokens=min(maximum, selected["output"]))
+    if "route" in selected:
+        if body.get("model") != selected["model"]:
+            raise ValueError("request does not name the pinned model")
+        if not set(body) <= OPENROUTER_FIELDS:
+            raise ValueError("request has a field this lane does not forward")
+        tools = body.get("tools", [])
+        # OpenRouter's server tools (web search) run outside the sandbox too.
+        if type(tools) is not list or any(type(tool) is not dict or tool.get("type") != "function" for tool in tools):
+            raise ValueError("only client tools are allowed")
+        check_messages(body, ("system", "developer", "user", "assistant", "tool"), OPENROUTER_MESSAGE, OPENROUTER_BLOCKS)
         provider = {
             "only": [selected["route"]], "order": [selected["route"]], "allow_fallbacks": False,
             "data_collection": "deny", "zdr": True,
@@ -362,18 +460,113 @@ def pin_request(body, name, capped=False):
         maximum = body.get("max_tokens", selected["output"])
         if type(maximum) is not int or maximum < 1:
             raise ValueError("invalid token limit")
-        if "max_completion_tokens" in body:
-            raise ValueError("alternate token limit is not supported")
         body["max_tokens"] = min(maximum, selected["output"])
     return body
 
 
-def reservation(body, max_tokens, name):
+def check_messages(body, roles, keys, blocks):
+    messages = body.get("messages", [])
+    if type(messages) is not list:
+        raise ValueError("messages must be a list")
+    for message in messages:
+        if type(message) is not dict or message.get("role") not in roles or not set(message) <= keys:
+            raise ValueError("a message has a role or field this lane does not forward")
+        calls = message.get("tool_calls") or []
+        if type(calls) is not list or any(type(call) is not dict or call.get("type") != "function" for call in calls):
+            raise ValueError("only function calls are allowed")
+        check_blocks(message.get("content"), blocks)
+
+
+def check_blocks(content, allowed):
+    if content is None or type(content) is str:
+        return
+    if type(content) is not list:
+        raise ValueError("content must be text or a list")
+    for block in content:
+        kind = block.get("type") if type(block) is dict else None
+        if type(kind) is not str or kind not in allowed or not set(block) <= allowed[kind]:
+            raise ValueError("a message holds content this lane does not forward")
+        if kind == "tool_result":
+            check_blocks(block.get("content"), RESULT_BLOCKS)
+        if kind == "image":
+            source = block.get("source")
+            if type(source) is not dict or set(source) != {"type", "media_type", "data"} or source["type"] != "base64":
+                raise ValueError("only an image sent in the request itself is allowed")
+
+
+def images(content):
+    """The images in one checked message's content, those in tool results included."""
+    blocks = content if type(content) is list else []
+    return sum((block.get("type") == "image") + images(block.get("content")) for block in blocks if type(block) is dict)
+
+
+# Every key an Anthropic usage block may carry for a reply priced here. Any
+# other key may be billed usage this lane cannot price, so the reply keeps its
+# whole reservation. Options that change the price must name the standard one.
+STANDARD_PRICE = {"speed": ("standard",), "inference_geo": ("global", "not_available")}
+ANTHROPIC_COUNTS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+ANTHROPIC_USAGE = {*ANTHROPIC_COUNTS, *STANDARD_PRICE, "service_tier", "cache_creation", "output_tokens_details",
+                   "server_tool_use", "iterations"}
+
+
+def anthropic_cost(data, name):
+    """What Anthropic bills for one reply, in USD, from the reply's own token
+    counts at the profile's list prices, and why not when it cannot be priced.
+    Anthropic sends no bill, so without this a reservation never settles.
+
+    Returns (cost, None) or (None, reason), the reason from a fixed set. A reply
+    is priced only when it names the pinned model on the standard tier, and its
+    usage has only known keys: valid counts, no paid server tools, no extra
+    iterations (compaction), and cache writes that add up."""
+    selected = profile(name)
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError):
+        return None, "not_json"
+    usage = value.get("usage") if isinstance(value, dict) else None
+    if selected.get("api") != "anthropic" or value.get("model") != selected["model"]:
+        return None, "model"
+    if not isinstance(usage, dict) or not set(usage) <= ANTHROPIC_USAGE:
+        return None, "usage_keys"
+    if usage.get("service_tier") != "standard" or any(
+            usage.get(key) not in (None, *allowed) for key, allowed in STANDARD_PRICE.items()):
+        return None, "price_option"
+    counts = [usage.get(key) for key in ANTHROPIC_COUNTS]
+    if not all(count(n) for n in counts[:2]) or not all(n is None or count(n) for n in counts[2:]):
+        return None, "counts"
+    tools = usage.get("server_tool_use")
+    if tools is not None and not (isinstance(tools, dict) and all(n == 0 and type(n) is int for n in tools.values())):
+        return None, "server_tools"
+    if usage.get("iterations") not in (None, []):
+        return None, "iterations"
+    split = usage.get("cache_creation")
+    if split is not None and not (
+            isinstance(split, dict) and set(split) <= {"ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"}
+            and all(count(n) for n in split.values()) and sum(split.values()) == (counts[3] or 0)):
+        return None, "cache_creation"
+    details = usage.get("output_tokens_details")
+    if details is not None and not (
+            isinstance(details, dict) and set(details) <= {"thinking_tokens"}
+            and all(count(n) and n <= counts[1] for n in details.values())):
+        return None, "counts"
+    prices = (*selected["ceiling"], *selected["cache"])
+    return sum((n or 0) * price for n, price in zip(counts, prices)) / 1_000_000, None
+
+
+def count(n):
+    return type(n) is int and 0 <= n < 1 << 32
+
+
+def reservation(body, max_tokens, name, image_count):
     """The most one forwarded request can cost, in USD: prompt tokens bounded by
-    the body's bytes plus the template margin, completion tokens by the clamped
-    max_tokens, both at the lane's ceilings."""
-    prompt, completion = profile(name)["ceiling"]
-    return ((len(body) + PROMPT_MARGIN) * prompt + max_tokens * completion) / 1_000_000
+    the body's bytes plus the template margin and each image's most tokens,
+    completion tokens by the clamped max_tokens, both at the lane's ceilings."""
+    selected = profile(name)
+    prompt, completion = selected["ceiling"]
+    # Any prompt token may be written to Anthropic's cache, its dearest input price.
+    prompt = max(prompt, selected.get("cache", (0, 0))[1])
+    region = US_INFERENCE if selected.get("api") == "anthropic" else 1
+    return ((len(body) + PROMPT_MARGIN + image_count * IMAGE_TOKENS) * prompt + max_tokens * completion) * region / 1_000_000
 
 
 def canonical_calls(body):
@@ -413,6 +606,10 @@ def response_provider(data, name, status):
     if "served_by" not in selected or not 200 <= status < 300:
         return None
     value = json.loads(data)
+    if selected.get("api") == "anthropic":
+        if value.get("type") != "message" or value.get("model") != selected["model"]:
+            raise ValueError("response does not confirm the pinned model")
+        return selected["served_by"]
     if value.get("model") != selected["model"] or value.get("provider") != selected["served_by"]:
         raise ValueError("response does not confirm the pinned provider and model")
     return selected["served_by"]

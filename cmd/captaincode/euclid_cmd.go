@@ -27,13 +27,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
@@ -163,18 +166,14 @@ func cmdEuclid(args []string) {
 		body, _ := json.Marshal(map[string]any{"apply": apply})
 		resp, err := (&http.Client{Timeout: 10 * time.Minute}).Post(brainURL()+"/v1/euclid/"+args[0], "application/json", bytes.NewReader(body))
 		if err != nil {
-			fatal(fmt.Errorf("the brain is not running (%v) - distillation needs a leg; start `captain brain` first", err))
+			fatal(brainCallError(err))
 		}
 		defer resp.Body.Close()
-		raw, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != 200 {
-			fatal(fmt.Errorf("%s", brainErrorText(resp.StatusCode, raw)))
+		report, err := readBrainReport(resp)
+		if err != nil {
+			fatal(err)
 		}
-		var out struct {
-			Report string `json:"report"`
-		}
-		_ = json.Unmarshal(raw, &out)
-		fmt.Print(out.Report)
+		fmt.Print(report)
 	case "link":
 		if len(args) < 2 {
 			fatal(fmt.Errorf("usage: captain euclid link <repo|path|url> [--related]"))
@@ -508,6 +507,45 @@ func captainExecutable() string {
 	return "captain"
 }
 
+// brainCallError explains a memory command that got no reply. Only a refused
+// connection means the brain is down. Once the brain has the request it
+// finishes the work without the client, and "not running" made the operator
+// restart a healthy brain and run the command again (2026-12-17).
+func brainCallError(err error) error {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("the brain is not running (%v) - distillation needs a leg; start `captain brain` first", err)
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return fmt.Errorf("could not reach the brain (%v) - check CAPTAIN_BRAIN_URL", err)
+	}
+	return fmt.Errorf("no reply from the brain (%v) - if the brain took the request, the work may have finished or may still be running: check `captain euclid status` and the registers before running it again", err)
+}
+
+// errBrainReplyCut: the brain answered 200, then its report stopped partway.
+var errBrainReplyCut = errors.New("the brain's reply was cut off")
+
+// readBrainReport reads the report out of a distill or bootstrap reply, or the
+// brain's reason when it refused. The brain sends its 200 only once the work
+// is done, so a report cut off after it is no success to stay silent about:
+// the registers may already be written (2026-12-19).
+func readBrainReport(resp *http.Response) (string, error) {
+	raw, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		return "", errors.New(brainErrorText(resp.StatusCode, raw))
+	}
+	var out struct {
+		Report string `json:"report"`
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &out)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w (%v) - the work may have finished: check `captain euclid status` and the registers before running it again", errBrainReplyCut, err)
+	}
+	return out.Report, nil
+}
+
 // bootstrapNow asks the running brain to fill a fresh repo brain's strategy
 // registers from the repository's docs. Best effort: init must not depend on
 // the brain being up.
@@ -515,21 +553,25 @@ func bootstrapNow(repo string) {
 	body, _ := json.Marshal(map[string]any{"apply": true})
 	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Post(brainURL()+"/v1/euclid/bootstrap", "application/json", bytes.NewReader(body))
 	if err != nil {
-		fmt.Printf("  • bootstrap skipped (brain not running): later, from %s: captain euclid bootstrap --apply\n", repo)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			fmt.Printf("  • bootstrap skipped (brain not running): later, from %s: captain euclid bootstrap --apply\n", repo)
+			return
+		}
+		fmt.Printf("  • bootstrap: %v\n", brainCallError(err))
 		return
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		fmt.Printf("  • bootstrap failed: %s\n", brainErrorText(resp.StatusCode, raw))
+	report, err := readBrainReport(resp)
+	if errors.Is(err, errBrainReplyCut) {
+		fmt.Printf("  • bootstrap: %v\n", err)
 		return
 	}
-	var out struct {
-		Report string `json:"report"`
+	if err != nil {
+		fmt.Printf("  • bootstrap failed: %v\n", err)
+		return
 	}
-	_ = json.Unmarshal(raw, &out)
 	fmt.Print("  • bootstrapped from the repo's docs:\n")
-	for _, l := range strings.Split(strings.TrimSpace(out.Report), "\n") {
+	for _, l := range strings.Split(strings.TrimSpace(report), "\n") {
 		fmt.Println("    " + l)
 	}
 }

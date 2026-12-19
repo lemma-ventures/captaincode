@@ -78,6 +78,57 @@ class ResponseTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(json.loads(output)["error"]["message"], 'Pilot "Person" 7d84 [[secret:nvidia:123456]]')
 
+    def message(self):
+        return {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+                "content": [{"type": "thinking", "thinking": "", "signature": "sig"},
+                            {"type": "text", "text": "Looking up identity-1"},
+                            {"type": "tool_use", "id": "toolu_1", "name": "list_items",
+                             "input": {"query": "[[secret:generic:abcdef]]", "n": 2}}],
+                "stop_reason": "tool_use", "stop_sequence": None,
+                "usage": {"input_tokens": 12, "output_tokens": 7, "cache_read_input_tokens": 3}}
+
+    def test_anthropic_message_streams_as_events_that_rebuild_it(self):
+        secrets = {"[[secret:generic:abcdef]]": "s3cret"}
+        body, _, restored = restore_response(encode(self.message()), self.restore, 1 << 20, stream=True,
+                                             tool_secrets=secrets, allowed_tools={"list_items"}, api="anthropic")
+        self.assertEqual(restored, 1)
+        names, events = [], []
+        for chunk in body.decode().split("\n\n")[:-1]:
+            name, data = chunk.split("\n")
+            names.append(name.removeprefix("event: "))
+            events.append(json.loads(data.removeprefix("data: ")))
+        self.assertEqual(names[0], "message_start")
+        self.assertEqual(names[-2:], ["message_delta", "message_stop"])
+        rebuilt = events[0]["message"]
+        partial = {}
+        for event in events[1:]:
+            if event["type"] == "content_block_start":
+                rebuilt["content"].append(event["content_block"])
+            elif event["type"] == "content_block_delta":
+                block, delta = rebuilt["content"][event["index"]], event["delta"]
+                if delta["type"] == "input_json_delta":
+                    partial[event["index"]] = partial.get(event["index"], "") + delta["partial_json"]
+                else:
+                    field = {"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}[delta["type"]]
+                    block[field] += delta[field]
+            elif event["type"] == "message_delta":
+                rebuilt.update(event["delta"], usage=event["usage"])
+        for index, text in partial.items():
+            rebuilt["content"][index]["input"] = json.loads(text)
+        expected = self.message()
+        expected["content"][1]["text"] = 'Looking up Pilot "Person" 7d84'
+        expected["content"][2]["input"]["query"] = "s3cret"
+        self.assertEqual(rebuilt, expected)
+
+    def test_anthropic_tool_secret_needs_an_offered_tool(self):
+        with self.assertRaises(ValueError):
+            restore_response(encode(self.message()), self.restore, 1 << 20, stream=True,
+                             tool_secrets={"[[secret:generic:abcdef]]": "s3cret"}, allowed_tools=set(), api="anthropic")
+
+    def test_anthropic_usage_is_kept_as_counts(self):
+        self.assertEqual(response_usage(encode(self.message())),
+                         {"prompt_tokens": 12, "completion_tokens": 7, "cache_read_tokens": 3})
+
     def test_usage_keeps_the_provider_counts_and_bill_only(self):
         value = self.completion()
         value["usage"] = {"prompt_tokens": 69, "completion_tokens": 16, "total_tokens": 85, "cost": 3.615e-05,

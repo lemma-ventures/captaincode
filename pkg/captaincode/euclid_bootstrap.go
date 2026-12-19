@@ -103,34 +103,112 @@ func ApplyBootstrap(brain EuclidBrain, edits []RegisterEdit) ([]string, error) {
 
 // isTemplateRegister reports whether a register still reads as its template.
 // Templates come from more than one place (the built-ins, the Euclid repo's
-// template dir), so this looks at content rather than bytes: a register is
-// filled once any bullet carries text past its label, or any table row exists
-// past the header. "- What the project is:" and "(add the first…)" are
-// placeholders; "- What the project is: a billing engine" is content.
+// template dir), so this looks at content rather than bytes: a register is a
+// template while every heading, row, bullet and paragraph in it is one that a
+// known template ships. "- Active front:" is the builtin BRAIN's placeholder;
+// "- Active front: the ledger" is content.
 func isTemplateRegister(name, content string) bool {
-	for _, raw := range strings.Split(content, "\n") {
-		l := strings.TrimSpace(raw)
-		switch {
-		case strings.HasPrefix(l, "- "):
-			body := strings.TrimSpace(l[2:])
-			if body == "" || strings.HasSuffix(body, ":") || strings.HasPrefix(body, "(") || strings.HasPrefix(body, "[ ] (") {
-				continue
-			}
-			return false
-		case strings.HasPrefix(l, "|"):
-			if strings.HasPrefix(l, "|--") || strings.HasPrefix(l, "|-") || strings.Contains(strings.ToLower(l), "| area |") || strings.Contains(strings.ToLower(l), "| date |") {
-				continue
-			}
-			// The Euclid template's MAP ships rows that all point inside .euclid/
-			// itself. A MAP is filled once a row points at the repo's own code.
-			if name == "MAP.md" && strings.Contains(l, ".euclid") {
-				continue
-			}
-			return false
-		case strings.HasPrefix(l, "## ") && !strings.Contains(l, "(") && !strings.EqualFold(l, "## Current state") && !strings.EqualFold(l, "## Active guardrails") && !strings.EqualFold(l, "## Identity") && !strings.EqualFold(l, "## Doctrine"):
-			// a dated or named section a human/distiller added
+	// Only what a template is known to ship is a template's. A model may write
+	// VISION as paragraphs: counted as a template, the next bootstrap appended
+	// the same document again (2026-12-17). A person may write an intro over
+	// the empty table, a row about the repo's code that mentions .euclid, a
+	// bullet in parentheses or a heading of their own: none of these shapes
+	// says who wrote it.
+	known := templateBlocks(name)
+	for _, b := range registerBlocks(content) {
+		if !known[b] && !(name == "MAP.md" && b == mapSearchGuidance) {
 			return false
 		}
 	}
 	return true
+}
+
+// mapSearchGuidance is how the Euclid template's MAP tells an agent to run the
+// engine's search, whether or not that template folder is in use.
+const mapSearchGuidance = "Search with `python3 .euclid/bin/search.py` before grep."
+
+// registerBlocks returns a register's headings, table rows, bullets and
+// paragraphs, each with its whitespace folded to single spaces; comments are
+// left out. A line that continues a bullet belongs to it. What a line shows
+// beside a comment is a block of its own: a person may write after "-->".
+func registerBlocks(content string) []string {
+	var out []string
+	var cur []string
+	comment := false
+	fold := func(l string) string { return strings.Join(strings.Fields(l), " ") }
+	end := func() {
+		if len(cur) > 0 {
+			out = append(out, strings.Join(cur, " "))
+			cur = nil
+		}
+	}
+	for _, raw := range strings.Split(content, "\n") {
+		l, cut := uncommented(raw, &comment)
+		l = strings.TrimSpace(l)
+		if cut {
+			end()
+		}
+		switch {
+		case l == "":
+			end()
+		case strings.HasPrefix(l, "|"), strings.HasPrefix(l, "#"):
+			end()
+			out = append(out, fold(l))
+		case strings.HasPrefix(l, "- "), l == "-":
+			end()
+			cur = []string{fold(l)}
+		default:
+			cur = append(cur, fold(l))
+		}
+		if cut {
+			end()
+		}
+	}
+	end()
+	return out
+}
+
+// uncommented returns what a line shows once its HTML comments are taken out,
+// and whether it held any of a comment. *comment says whether the line starts
+// inside one, and is left saying whether the next line does.
+func uncommented(line string, comment *bool) (string, bool) {
+	var shown []string
+	cut := false
+	for {
+		if *comment {
+			cut = true
+			i := strings.Index(line, "-->")
+			if i < 0 {
+				return strings.Join(shown, " "), cut
+			}
+			line, *comment = line[i+len("-->"):], false
+			continue
+		}
+		i := strings.Index(line, "<!--")
+		if i < 0 {
+			return strings.Join(append(shown, line), " "), cut
+		}
+		shown = append(shown, line[:i])
+		line, *comment, cut = line[i+len("<!--"):], true, true
+	}
+}
+
+// templateBlocks is what Captain's own template for a register ships with,
+// and what the template folder in use ships with.
+func templateBlocks(name string) map[string]bool {
+	known := map[string]bool{}
+	for _, rel := range []string{name, "memory/" + name} {
+		texts := []string{builtinRegisters[rel]}
+		if tpl := templateDir(); tpl != "" {
+			if b, err := os.ReadFile(filepath.Join(tpl, rel)); err == nil {
+				texts = append(texts, string(b))
+			}
+		}
+		for _, text := range texts {
+			for _, b := range registerBlocks(text) {
+				known[b] = true
+			}
+		}
+	}
+	return known
 }

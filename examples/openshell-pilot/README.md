@@ -163,8 +163,11 @@ Each lane pins one upstream provider. Shield replaces caller-supplied routing
 with `only` and `order` set to the lane's provider (`cerebras`, `sambanova`,
 `together`, `deepinfra/bf16`, `crusoe/bf16` or `parasail/fp4`),
 `allow_fallbacks: false`, `data_collection: deny`, `zdr: true` and
-`temperature: 0`. Alternate model-routing fields are refused. A successful
-response must identify both the expected model and the lane's provider name,
+`temperature: 0`. A request with any field outside the lane's list in
+`profiles.py` is refused, and so is a tool the provider would run (web search):
+an unknown field may cost more than was reserved, or reach the network outside
+the sandbox. After an OpenCode update that sends a new field, add it to the list.
+A successful response must identify both the expected model and the lane's provider name,
 or Shield blocks its delivery. These are enforced routing requirements and
 provider-reported metadata, not independent proof of the provider's retention
 or determinism.
@@ -195,7 +198,7 @@ must be reported separately from the earlier NIM results above.
 
 ### Profiles from the registry, and qualification
 
-Beyond the seven kept profiles above (`nim` and the six gpt-oss lanes),
+Beyond the kept profiles above (`nim`, the six gpt-oss lanes, the four Claude lanes and `kimi-pro-fireworks`),
 `catalog.json` lists one profile per registry model and OpenRouter
 zero-data-retention endpoint. `captain openshell profiles --pilot <dir>` rebuilds
 it from Captain's active registry and OpenRouter's public ZDR list
@@ -533,7 +536,7 @@ every worker the plan can start and passes each share to that worker's controlle
 Shield enforces the same share. Shield holds it request by request:
 
 - Before forwarding, it reserves the request's worst case: the forwarded body's
-  bytes plus 4,096 bound the prompt tokens, the clamped `max_tokens` bounds the
+  bytes plus 4,096, and 4,784 for each image, bound the prompt tokens, the clamped `max_tokens` bounds the
   completion, both priced at the lane's ceiling in `profiles.py`. The ceiling goes
   to OpenRouter as `max_price` with a zero per-request fee, so a lane that costs
   more is refused before it generates.
@@ -546,9 +549,20 @@ Shield enforces the same share. Shield holds it request by request:
   plugin, a server tool, a file or URL part, a model variant such as `:online`,
   or any field not on that list keeps the reservation, and the request's audit
   row says `tokens_only: false`.
-  Anything else keeps the whole reservation. A bill above its
-  reservation stops the Shield and fails the worker. A restarted Shield rebuilds
-  its committed total from the fsync'd audit.
+- On the `anthropic` lanes Shield prices
+  the reply's own token counts at the profile's list prices, with every cache
+  write at the one-hour rate. A reply keeps the whole reservation, and its audit
+  row says why, unless it names the pinned model on the standard tier and its
+  usage holds only known keys: valid counts, no paid server tools, no extra
+  iterations and cache writes that add up. Only the request fields listed in
+  `profiles.py` pass, so fast mode, a region or `context_management` cannot raise
+  the price. The same holds inside messages: text, tool calls and their results
+  pass, and on the `anthropic` lanes an image sent in the request itself. A
+  server tool, a file or a URL in a message is refused, and so is a PDF, whose
+  price its size does not bound. On those lanes the reservation prices every
+  prompt token as a cache write, at the 1.1 times a workspace that defaults to US
+  inference pays. A bill above its reservation stops the Shield and fails the
+  worker. A restarted Shield rebuilds its committed total from the fsync'd audit.
 
 Strict caps need an OpenRouter lane. They refuse `/team /openshell` and stages that
 could need an unpriced conflict ruling, give verification sandboxes a zero share,
@@ -955,6 +969,169 @@ Limits:
 - These are 222 tasks on one small fixture and one host. They exercise the
   harness at 6 and 8 sandboxes at once; they are not a task-success rate or a
   provider ranking.
+
+## One worker in an existing sandbox
+
+`sandbox_worker.py` runs one OpenCode worker in a sandbox that someone else
+created, with one MCP server. It never creates, stops or deletes the sandbox.
+The caller's sandbox must already have the inference provider attached and a
+policy that allows the model host and the MCP route.
+
+```sh
+printf '%s\n' "$MCP_TOKEN" | python3 sandbox_worker.py --sandbox NAME \
+  --mcp-port 8765 --prompt-file task.txt --out worker.jsonl
+```
+
+- The MCP token is the first line of stdin. It reaches the worker on the
+  exec's stdin, never in an argument, a file or the uploaded config. The config
+  names it as `{env:MCP_TOKEN}`. A transcript that contains it is not kept.
+- `--mcp-host` defaults to `host.openshell.internal`, `--mcp-path` to `/mcp`.
+  `--mcp-scheme https` reaches an MCP server outside the host; OpenShell
+  terminates the sandbox's TLS with its per-sandbox CA. The default is `http`,
+  which is refused for any host but `host.openshell.internal`, `127.0.0.1` and
+  `localhost`, so the token never leaves the machine in cleartext.
+- `--profile` defaults to `anthropic`: `claude-sonnet-5-5` from Anthropic's
+  own API. `claude-bedrock` and `claude-vertex` request
+  `anthropic/claude-sonnet-5.5` through OpenRouter, served by Amazon Bedrock or
+  Google Vertex with ZDR. OpenRouter lists no Claude ZDR endpoint served by
+  Anthropic directly. `anthropic-opus` is the same lane with `claude-opus-5-5`.
+- `--tools` and `--mcp-tools` list the tools the model may use, comma-separated
+  (`--tools bash --mcp-tools list_items,get_item`). With either, every
+  other OpenCode tool and MCP tool is denied, and OpenCode leaves it out of the
+  model request. Without them, every tool is allowed.
+- The MCP entry has OAuth off, so OpenCode never asks for `/.well-known/...`.
+  OpenCode 1.18.32 sends `initialize` with `protocolVersion` `2025-11-25` and
+  no `MCP-Protocol-Version` header. It then sends the version the server
+  answered in that header on every later request, and `notifications/cancelled`
+  after a tool call it no longer waits for.
+- **This command does not pin the route.** It writes the profile's model and
+  host into OpenCode's config and records them as `requested_route`. The pin is
+  enforced only by Shield on the sandbox's gateway, which must run the same
+  `--profile`. If Shield runs another profile, the request is refused (wrong
+  model). If the sandbox's policy sends the model host through no Shield,
+  nothing is pinned.
+- It uploads `opencode.json` and the prompt to `/sandbox/captain-worker`.
+  `HOME` and `TMPDIR` point there too, because the sandbox keeps `/tmp`
+  read-only. It runs
+  one `opencode run --format json` in `--workdir` and writes the transcript to
+  `--out`. It prints one JSON line with the sandbox, profile, requested route, MCP URL,
+  exit code and transcript SHA-256.
+- `--timeout` (default 1800 seconds) is one limit for the whole run. The
+  sandbox check gets at most 30 seconds of it and the upload at most 90, never
+  more than is left; the worker gets the rest. When the limit runs out before
+  the worker starts, during a step or before one, the run ends as out of time:
+  the line's exit is 124, the transcript is empty and the worker never starts.
+  A check or upload that reaches its own 30 or 90 seconds with time left is an
+  error, because the gateway is slow or stuck.
+- The line's `usage` totals OpenCode's own events: one `step_finish` per model
+  turn (`part.tokens`, `part.cost`) and one `tool_use` per tool call
+  (`part.tool`). It is the worker's account. Shield's audit is the record of
+  model requests, and it also counts the title request, which has no
+  `step_finish`.
+
+`test_sandbox_worker.py` checks the calls against a stand-in `openshell`. With
+`opencode` installed it also runs a real OpenCode against a stub model and a
+stub MCP server. It checks that the tool call carries the token and that the
+model is offered only the listed tools. It passes with OpenCode 1.18.32
+inside the worker image and with 1.19.3. No provider key is used.
+
+## Shield on an existing OpenShell 0.1.12 gateway
+
+The pilot starts its own 0.1.2 gateway. Shield also works behind an OpenShell
+0.1.12 gateway that is already running, such as the Homebrew service. 0.1.12
+still calls the legacy `EvaluateHttpRequest` and `HttpResponsePreReturn` hooks
+Shield implements. They are deprecated and removed in 0.2.0. Every message
+Shield uses is unchanged; 0.1.12 adds the `HttpHooks` service and new enums.
+
+Checked on 13 December 2026 with a separate 0.1.12 gateway on another port,
+configured like the Homebrew one:
+
+- The gateway registered Shield from a `gateway.d` drop-in at start-up.
+- A sandbox's POST to `openrouter.ai/api/v1/chat/completions` with an unpinned
+  model reached Shield with the supervisor's token and was refused:
+  `403 middleware_denied`, `middleware: captain-shield`. Nothing reached
+  OpenRouter.
+
+What it needs:
+
+- **The gateway's identity.** Shield accepts calls signed only by
+  `openshell-gateway:<id>`. Start it with `--gateway-id openshell` for the
+  Homebrew gateway. The default is the pilot's `captain-pilot`.
+- **The gateway's public JWT key** at `<state>/certs/jwt/public.pem`. For
+  Homebrew it is `/opt/homebrew/var/openshell/tls/jwt/public.pem`. No private
+  key is copied.
+- **Its own server certificate**, at `<state>/certs/server/tls.{crt,key}`, for an
+  address that both the host and the sandbox containers can reach: the host's
+  LAN address, not `127.0.0.1`. From inside a container, `127.0.0.1` is the
+  container itself. The supervisor then fails closed with
+  `binding_not_described`.
+- **Stubs from the 0.1.12 protos** (`extension.proto`,
+  `supervisor_middleware.proto` at `v0.1.12`), and the Shield binary at
+  `<state>/shield`.
+- Start Shield with `--host` set to that LAN address, so it listens on that
+  one address and not on every interface. The default, `0.0.0.0`, is kept for
+  the pilot's own gateway. Every call must still carry the gateway's signed
+  token.
+- A drop-in `gateway.d/captain-shield.toml` next to the gateway's base config:
+
+  ```toml
+  [openshell]
+  version = 2
+
+  [[openshell.supervisor.middleware]]
+  name = "captain-shield"
+  grpc_endpoint = "https://HOST_IP:18901"
+  tls_ca_cert_path = "/path/to/shield-pki/ca.crt"
+  max_payload_bytes = 4194304
+  timeout = "5s"
+  ```
+
+- A sandbox policy with a `network_middlewares` entry that sends the model host
+  through `captain-shield`, with `on_error: fail_closed`.
+
+The `anthropic` profile is the lane for Anthropic's own API:
+
+- Only `POST https://api.anthropic.com/v1/messages` is accepted.
+- The request must name `claude-sonnet-5-5`. `fallbacks`, `mcp_servers`,
+  `container` and server tools (web fetch, code execution) are refused,
+  because they would let the provider pick another model or reach the network
+  for the model. `max_tokens` is clamped to the profile's output limit.
+- Shield asks for the whole response and checks that it names the model. It
+  then sends the worker the same events a streaming request gets.
+- Each audit record names the host, path and model, and the response record
+  adds the usage and the latency. No body is written.
+- `--profile anthropic-opus` is the same lane for `claude-opus-5-5`, priced at
+  $4 and $20 per million tokens, $0.20 for a cache read and $8 for a cache write. A Shield on it refuses every other model,
+  Sonnet included.
+- `--profile kimi-pro-fireworks` sends `moonshotai/kimi-k3.1-pro` through
+  OpenRouter to Fireworks only, with zero data retention and no fallbacks.
+  Shield replaces any routing the caller sends with that block. A response
+  that names another model or provider is refused. Zero data retention is
+  requested, not verified: no response shows it, so Captain relies on
+  OpenRouter to enforce it. The cap prices it at
+  $2.50 and $12.50 per million tokens.
+- `--max-requests N` refuses every model request after the Nth with
+  `shield_request_limit`, and `--max-cost-usd` refuses one whose worst case
+  passes the cap. Both count from the audit file, so a restart grants nothing
+  twice. Use a new state folder, or a new audit file, for each run.
+- This route has no per-request retention flag. Zero data retention is a
+  setting of the Anthropic organisation, checked outside Shield.
+- `anthropic.yaml` is the OpenShell provider profile for this lane. It sends
+  the key as `x-api-key`. It passes `openshell profile lint` on 0.1.12. It has
+  not been used with a key.
+
+Cautions:
+
+- **`openshell-gateway generate-certs` overwrites the CLI's client
+  certificates.** Even with `--output-dir`, 0.1.12 also writes them to
+  `$XDG_CONFIG_HOME/openshell/gateways/openshell/mtls`. Run it with
+  `XDG_CONFIG_HOME` set to a scratch folder.
+- The gateway registers middleware at start-up and refuses to start if Shield
+  does not answer. Start Shield first. If Shield stops later, requests through
+  it are refused.
+- A change of the host's LAN address breaks the registration until the drop-in
+  and the certificate are updated.
+- To undo: delete the drop-in, restart the gateway, then stop Shield.
 
 ## Boundary
 

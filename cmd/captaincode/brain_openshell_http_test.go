@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,6 +213,34 @@ func TestOpenShellHTTPCancellationWithholdsEvenCompletedExport(t *testing.T) {
 			assert.Nil(t, stored.AttemptStates[0].Export)
 			assert.Empty(t, b.cancelTree.TaskIDs())
 		})
+	}
+}
+
+// The message of a stopped run replaced the error that named a sandbox still
+// running, with the MCP token in it.
+func TestOpenShellHTTPStoppedRunStillNamesASandboxLeftRunning(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, left := range []bool{false, true} {
+			t.Run(fmt.Sprintf("stream=%v/left=%v", stream, left), func(t *testing.T) {
+				b := openShellHTTPBrain(t)
+				b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+					b.steers.mu.Lock()
+					for steer := range b.steers.live {
+						steer.Interrupt("test interrupt")
+					}
+					b.steers.mu.Unlock()
+					if left {
+						return leg, captaincode.Result{}, errors.Join(&captaincode.SandboxLeftError{Sandbox: "cc-mcp-7", Record: "/state"}, captaincode.ErrInterrupted)
+					}
+					return leg, captaincode.Result{}, captaincode.ErrInterrupted
+				}
+				rec := httptest.NewRecorder()
+				b.chatCompletions(rec, openShellHTTPRequest(t, t.TempDir(), "openshell", "read the report", stream))
+				assert.Equal(t, left, strings.Contains(rec.Body.String(), "sandbox cc-mcp-7 was not confirmed deleted"), rec.Body.String())
+				require.Len(t, b.ledger.AttemptStates, 1)
+				assert.Equal(t, captaincode.StateCancelled, b.ledger.AttemptStates[0].State)
+			})
+		}
 	}
 }
 
@@ -617,4 +646,193 @@ func (r *heartbeatRecorder) Write(p []byte) (int, error) {
 		r.once.Do(func() { close(r.heartbeat) })
 	}
 	return r.ResponseRecorder.Write(p)
+}
+
+// An attached /openshell turn answers in text and changes no file: it is
+// delivered without an export, and the attempt records none.
+func TestOpenShellHTTPDeliversAnAnswerOnlyResult(t *testing.T) {
+	b := openShellHTTPBrain(t)
+	dir := t.TempDir()
+	b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+		return leg, captaincode.Result{AnswerOnly: true, CostUSD: 0.17, Text: "Three findings.\n\nShield: 14 model requests"}, nil
+	}
+	rec := httptest.NewRecorder()
+	b.chatCompletions(rec, openShellHTTPRequest(t, dir, "openshell", "/openshell summarise the report", false))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "Three findings.")
+	assert.Contains(t, rec.Body.String(), "Shield: 14 model requests")
+	stored, err := captaincode.LoadLedger()
+	require.NoError(t, err)
+	require.Len(t, stored.AttemptStates, 1)
+	assert.Equal(t, captaincode.StateSucceeded, stored.AttemptStates[0].State)
+	assert.Nil(t, stored.AttemptStates[0].Export)
+}
+
+// A TUI turn carries OpenCode's own system prompt, longer than the 16384
+// character limit and full of host paths (live 2026-12-14: /openshell typed in
+// captaincode got a 400). An attached sandbox runs its own OpenCode, so it gets
+// the typed task alone.
+func TestAttachedOpenShellTakesTheTypedTaskFromATUITurn(t *testing.T) {
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "1")
+	b := openShellHTTPBrain(t)
+	dir := t.TempDir()
+	var got string
+	b.runWorkerFn = func(leg captaincode.Leg, task string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+		got = task
+		return leg, captaincode.Result{AnswerOnly: true, Text: "Three findings."}, nil
+	}
+	rec := httptest.NewRecorder()
+	b.chatCompletions(rec, openShellTUIRequest(t, dir, "/openshell summarise the report"))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, got, "summarise the report")
+	assert.NotContains(t, got, "/home/dev/host-only")
+	assert.NotContains(t, got, "earlier answer")
+	assert.NotContains(t, got, "/openshell")
+}
+
+// Without attached mode the whole conversation still goes to the sandbox, so
+// the limit still refuses a turn that would not fit.
+func TestOpenShellStillRefusesAnOversizeTUITurnWhenNotAttached(t *testing.T) {
+	b := openShellHTTPBrain(t)
+	b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+		t.Fatal("an oversize conversation reached a sandbox")
+		return leg, captaincode.Result{}, nil
+	}
+	rec := httptest.NewRecorder()
+	b.chatCompletions(rec, openShellTUIRequest(t, t.TempDir(), "/openshell summarise the report"))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "host compaction is disabled")
+}
+
+// An attached turn is still refused when the typed task alone is too long.
+func TestAttachedOpenShellRefusesAnOversizeTask(t *testing.T) {
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "1")
+	b := openShellHTTPBrain(t)
+	rec := httptest.NewRecorder()
+	b.chatCompletions(rec, openShellTUIRequest(t, t.TempDir(), "/openshell "+strings.Repeat("x", 16385)))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	// The conversation is not sent in attached mode, so the refusal names
+	// the typed message.
+	assert.Contains(t, rec.Body.String(), "16384 characters in the typed message")
+	assert.NotContains(t, rec.Body.String(), "conversation")
+}
+
+func openShellTUIRequest(t *testing.T, dir, task string) *http.Request {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"model": "openshell",
+		"messages": []map[string]string{
+			{"role": "system", "content": "You are OpenCode. Workspace /home/dev/host-only. " + strings.Repeat("Tool rules. ", 2000)},
+			{"role": "user", "content": "hello"},
+			{"role": "assistant", "content": "earlier answer"},
+			{"role": "user", "content": task},
+		},
+	})
+	require.NoError(t, err)
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	r.Header.Set(workspaceHeader, dir)
+	return r
+}
+
+// Attached mode changes only the plain /openshell turn. A typed workflow and
+// a planned /team /openshell keep their own paths and the conversation as
+// their history, so the conversation limit still applies to them.
+func TestAttachedOpenShellLeavesWorkflowsAndTeamsOnTheirOwnPaths(t *testing.T) {
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "1")
+	short := "You are OpenCode."
+	long := short + " " + strings.Repeat("Tool rules. ", 2000)
+	for _, tc := range []struct{ name, model, text string }{
+		{"workflow", "auto", "/openshell --review inspect parser"},
+		{"team", "team", "/team /openshell fix the parser"},
+	} {
+		t.Run(tc.name+" keeps its path and history", func(t *testing.T) {
+			b := openShellTeamBrain(t)
+			b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+				t.Error("a workflow or team took the attached single-task path")
+				return leg, captaincode.Result{}, errors.New("unexpected")
+			}
+			var history string
+			b.runOpenShellWorkflowFn = func(_ context.Context, _ captaincode.Workspace, _ captaincode.Workflow, h string) (captaincode.Result, error) {
+				history = h
+				return captaincode.Result{}, errors.New("stop here")
+			}
+			b.planOpenShellTeamFn = func(_ context.Context, _, _, h string) (captaincode.OpenShellTeamPlan, error) {
+				history = h
+				return captaincode.OpenShellTeamPlan{}, errors.New("stop here")
+			}
+			b.chatCompletions(httptest.NewRecorder(), openShellConversationRequest(t, t.TempDir(), tc.model, short, tc.text))
+			assert.Contains(t, history, "earlier answer")
+		})
+		t.Run(tc.name+" still refuses an oversize conversation", func(t *testing.T) {
+			b := openShellTeamBrain(t)
+			b.runOpenShellWorkflowFn = func(context.Context, captaincode.Workspace, captaincode.Workflow, string) (captaincode.Result, error) {
+				t.Error("an oversize conversation reached a sandbox")
+				return captaincode.Result{}, errors.New("unexpected")
+			}
+			b.planOpenShellTeamFn = func(context.Context, string, string, string) (captaincode.OpenShellTeamPlan, error) {
+				t.Error("an oversize conversation reached the planner")
+				return captaincode.OpenShellTeamPlan{}, errors.New("unexpected")
+			}
+			rec := httptest.NewRecorder()
+			b.chatCompletions(rec, openShellConversationRequest(t, t.TempDir(), tc.model, long, tc.text))
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), "of conversation")
+		})
+	}
+}
+
+func openShellConversationRequest(t *testing.T, dir, model, system, task string) *http.Request {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"model": model,
+		"messages": []map[string]string{
+			{"role": "system", "content": system},
+			{"role": "user", "content": "hello"},
+			{"role": "assistant", "content": "earlier answer"},
+			{"role": "user", "content": task},
+		},
+	})
+	require.NoError(t, err)
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	r.Header.Set(workspaceHeader, dir)
+	return r
+}
+
+// The run key joins a retry of the same request to the run in progress. An
+// attached sandbox gets only the typed message, but the key still covers the
+// whole conversation: two conversations typing the same line are two runs,
+// and a retry of one of them is still the same run.
+func TestAttachedOpenShellKeysRunsByTheWholeConversation(t *testing.T) {
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "1")
+	b := openShellHTTPBrain(t)
+	dir := t.TempDir()
+	release := make(chan struct{})
+	var calls atomic.Int32
+	b.runWorkerFn = func(leg captaincode.Leg, _ string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
+		calls.Add(1)
+		<-release
+		return leg, captaincode.Result{AnswerOnly: true, Text: "answer"}, nil
+	}
+	request := func(earlier string) *http.Request {
+		body, err := json.Marshal(map[string]any{"model": "openshell", "messages": []map[string]string{
+			{"role": "user", "content": "hello"}, {"role": "assistant", "content": earlier},
+			{"role": "user", "content": "/openshell summarise the report"}}})
+		require.NoError(t, err)
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+		r.Header.Set(workspaceHeader, dir)
+		return r
+	}
+	var wg sync.WaitGroup
+	for _, earlier := range []string{"first conversation", "second conversation"} {
+		wg.Add(1)
+		go func() { defer wg.Done(); b.chatCompletions(httptest.NewRecorder(), request(earlier)) }()
+	}
+	require.Eventually(t, func() bool { return calls.Load() == 2 }, 5*time.Second, 10*time.Millisecond,
+		"two conversations typing the same line share one run")
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	b.chatCompletions(httptest.NewRecorder(), request("first conversation").WithContext(ctx))
+	assert.Equal(t, int32(2), calls.Load(), "a retry of the same conversation started another run")
+	close(release)
+	wg.Wait()
 }

@@ -684,6 +684,14 @@ task first, bind cancellation to the controller and keep the verified export.
 | `CAPTAIN_OPENSHELL_CONCURRENCY` | `1` | Maximum simultaneous sandbox workers, 1-8; an explicit parallel stage accepts 2-4 workers |
 | `CAPTAIN_OPENSHELL_DIRECTOR` | `none` | `none` or `claude`; arbitration is only needed for teams with overlapping patches. `/team /openshell` needs `claude`, which also plans the split |
 | `CAPTAIN_OPENSHELL_ADVISORY_REVIEW` | `1` | Advisory review after an exported patch: `1` runs tool-less Claude on the host in an empty temporary folder; `0` disables it |
+| `CAPTAIN_OPENSHELL_ATTACH` | unset | `1` makes `/openshell <prompt>` answer in a new sandbox on an existing OpenShell gateway and Shield, with an MCP server, instead of running an edit task. It changes no repository file and needs none of the settings above except `CAPTAIN_OPENSHELL_PILOT`. Refused under a strict dollar cap ([strict dollar caps](#openshell-workers)). Experimental and not qualified: it runs only with `CAPTAIN_OPENSHELL_DEMO_WAIVER=unqualified`, and every answer says so. Each turn is a fresh sandbox that gets the typed message only, without the TUI's system prompt or earlier turns, so a follow-up must restate what it needs; the answer says so. An answer over 8,192 bytes is not cut short: the turn fails, and the error names the `answer.txt` that holds it. A run that passes with an empty answer, as when OpenCode writes no text after its tool calls, fails too. The turn, creating the sandbox included, ends at `CAPTAIN_WORKER_TIMEOUT`; deleting the sandbox can take two minutes more. `pilot_revision` in the run's `attached.json` names the commit of the `CAPTAIN_OPENSHELL_PILOT` checkout, and whether tracked files there were changed. The settings below go with it |
+| `CAPTAIN_OPENSHELL_IMAGE` | required with `ATTACH` | Sandbox image pinned by digest (`name@sha256:...`) |
+| `CAPTAIN_OPENSHELL_PROVIDER` | required with `ATTACH` | OpenShell provider that holds the model key; attached as the sandbox's only provider |
+| `CAPTAIN_OPENSHELL_POLICY` | required with `ATTACH` | Sandbox policy file. The run stops before the worker starts unless the policy the gateway applied reaches only the profile's model route, behind a fail-closed Shield, and the MCP URL by the MCP protocol for exactly `CAPTAIN_OPENSHELL_MCP_TOOLS` |
+| `CAPTAIN_OPENSHELL_MCP_URL` | required with `ATTACH` | `https://host[:port]/path` of the MCP server; plain `http` only for a server on this machine |
+| `CAPTAIN_OPENSHELL_MCP_TOOLS` | required with `ATTACH` | Comma-separated MCP tools the worker may call, named with `a-z`, `0-9` and `_` only. A run that calls none of them fails: OpenCode can drop the MCP server, for example when its tool list fails, and still answer without the data. The calls are counted in the worker's own transcript, and a call that returned an error counts too, so this catches a dropped server, not a forged answer. The independent record is the MCP server's own log |
+| `CAPTAIN_OPENSHELL_MCP_TOKEN_FILE` | required with `ATTACH` | File of yours, mode 0600, holding the MCP bearer token. The token reaches the worker on stdin only; Captain passes the path, never the value |
+| `CAPTAIN_OPENSHELL_SHIELD_AUDIT` | unset | The running Shield's audit file. When set, the answer reports the requests Shield forwarded for the sandbox, what the priced ones were charged and by whom, and, behind a capped Shield, what it committed against its cap. The ledger charges the bill only when every request was priced, else the committed amount as an estimate ([RUN_RECORDS.md](RUN_RECORDS.md#openshell-exports)). Unset, the turn's cost is unknown |
 
 There is no default verification command. JSON preserves spaces, commas and
 quoting inside arguments. An operator who explicitly supplies a no-op check
@@ -824,7 +832,7 @@ subtracts the committed spend of the verified stages, of each set-aside run and
 the director reservation from the saved cap. A set-aside run with no known
 commitment counts as its full worker share. A verified stage with no known
 commitment refuses the recovery. An unreadable `CAPTAIN_MAX_COST` under
-`CAPTAIN_STRICT` refuses execution. `run.json` keeps `cost_budget` and each
+`CAPTAIN_STRICT` refuses execution. Attached mode (`CAPTAIN_OPENSHELL_ATTACH=1`) refuses any strict cap before it creates anything: the gateway's Shield already runs with its own cap, which Captain can neither set to the task's share nor check. `run.json` keeps `cost_budget` and each
 worker's `report.shield.budget`. When the provider bill is incomplete, the
 ledger charges Shield's committed amount.
 
