@@ -222,3 +222,28 @@ func TestABootstrapLeavesAMapAPersonBeganAlone(t *testing.T) {
 		assert.NotContains(t, templateRegisters(brain.Root, "repo"), "MAP.md", "%s: doctor does not ask for a bootstrap", name)
 	}
 }
+
+// Brains already on disk hold the scaffold the version that made them wrote.
+// Reworded, the builtin would no longer know that text, and bootstrap would
+// leave every such brain unfilled. This is the wording shipped from v0.1.0 to
+// now (INTUITION and AFFECT came later, as additions); a rewording that drops
+// any of it fails here.
+func TestScaffoldsEarlierVersionsWroteStayTemplates(t *testing.T) {
+	t.Setenv("EUCLID_TEMPLATE_DIR", "")
+	for name, text := range map[string]string{
+		"SOUL.md":                    "# SOUL - charter\n\nWhat this brain is for and how it is allowed to change. Doctrine, not narrative.\n",
+		"VISION.md":                  "# VISION - where this is going\n\nThe strategy this work serves. Mirror the sources; do not invent.\n",
+		"BRAIN.md":                   "# BRAIN - live world-model\n\nA \"you are here\" snapshot, not a log. Prune stale lines on every update.\n\n## Current state\n\n- Active front:\n- Last landed:\n- Next gate:\n",
+		"WISDOM.md":                  "# WISDOM - lessons that held\n\nHeuristics that earned their place. Merge overlapping ones; drop the ones that stopped being true.\n",
+		"INTUITION.md":               "# INTUITION - hunches not yet proven\n\nOne line each, tagged [open]. A hunch that held moves to WISDOM. A hunch that failed moves to FAILURES.\n",
+		"AFFECT.md":                  "# AFFECT - stance and calibration\n\n## Stance\n\nHow sure to be, and when to stop.\n",
+		"MAP.md":                     "# MAP - navigation surface\n\nWhere things live, for a cold-started agent.\n\n| area | path | what lives there |\n|------|------|------------------|\n",
+		"memory/MEMORIES.md":         "# MEMORIES - append-only\n",
+		"memory/FAILURES.md":         "# FAILURES - episodes folded into guardrails\n",
+		"memory/decisions-ledger.md": "# Decisions ledger - append-only\n",
+		"memory/open-questions.md":   "# Open questions\n",
+	} {
+		assert.True(t, isTemplateRegister(filepath.Base(name), text),
+			"%s: a scaffold an earlier version wrote no longer reads as a template; keep its old wording known (see builtinRegisters)", name)
+	}
+}
