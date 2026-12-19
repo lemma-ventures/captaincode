@@ -331,7 +331,7 @@ after the task (a session title gets none of them):
 | `captain euclid status` | Which brains are read/written, journal counts |
 | `captain euclid check` | The launch check: main brain and local brain, filesystem only |
 | `captain euclid ensure` | Launch step: every brain the folder reads exists and is freshly indexed |
-| `captain euclid distill [--apply]` / `bootstrap [--apply]` | Propose register edits from the journal (or bootstrap a new brain from the repo's docs); `--apply` writes your write brain, never the shared one |
+| `captain euclid distill [--apply]` / `bootstrap [--apply]` | Propose register edits from the journal (or bootstrap a new brain from the repo's docs); `--apply` writes your write brain, never the shared one. Exits 1 when the brain's reply is cut off: the work may have finished, so check `captain euclid status` and the registers before running it again |
 | `captain euclid learn [--max N] [--dry-run] [--root <dir>]` | Persona learning loop: fold the new journal and memory into the registers until a pass has nothing left, then rebuild the dashboard data |
 | `captain euclid link <repo\|path\|url> [--related]` / `links [--apply]` | Declare a cross-repo link; list resolved links and proposals |
 | `captain euclid corpus [--apply]` / `reindex` / `probes [--force]` | Corpus roots in `euclid.yml`; rebuild the index; regenerate the benchmark gold sets |

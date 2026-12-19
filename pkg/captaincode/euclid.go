@@ -741,6 +741,13 @@ func templateDir() string {
 	return ""
 }
 
+// builtinRegisters is what Scaffold writes when no template folder is in use.
+// Bootstrap and doctor take a register for an untouched scaffold only while
+// every line in it is one a known template ships (isTemplateRegister). Adding
+// a line is safe. Rewording or removing one turns every scaffold an earlier
+// version wrote into "filled", and bootstrap stops filling it: keep the old
+// text in templateBlocks' known set. TestScaffoldsEarlierVersionsWroteStayTemplates
+// pins the wording shipped so far.
 var builtinRegisters = map[string]string{
 	"SOUL.md":                    "# SOUL - charter\n\nWhat this brain is for and how it is allowed to change. Doctrine, not narrative.\n",
 	"VISION.md":                  "# VISION - where this is going\n\nThe strategy this work serves. Mirror the sources; do not invent.\n",
