@@ -78,7 +78,8 @@ func TestInitDoesNotReportACutBootstrapAsDone(t *testing.T) {
 		t.Setenv("CAPTAIN_BRAIN_URL", cutBrain(t, rest).URL)
 		out := captureStdout(t, func() { bootstrapNow("/repo") })
 		assert.NotContains(t, out, "bootstrapped from the repo's docs", name)
-		assert.Contains(t, out, "reply was cut off", name)
-		assert.Contains(t, out, "before running it again", name)
+		assert.NotContains(t, out, "bootstrap failed", "%s: the work may have finished, so it is not called a failure", name)
+		assert.Contains(t, out, "  • bootstrap: the brain's reply was cut off", name)
+		assert.Contains(t, out, "check `captain euclid status` and the registers before running it again", name)
 	}
 }
