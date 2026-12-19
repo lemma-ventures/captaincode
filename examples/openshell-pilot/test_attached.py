@@ -565,8 +565,19 @@ class AttachedTests(unittest.TestCase):
         rows = [{"sandbox_id": "sb-1", "reservation": "r1", "reserved_usd": 0.5},
                 {"sandbox_id": "sb-1", "phase": "response_blocked", "reservation": "r1", "settled_usd": 0.01}]
         usage = self.shield_usage(rows)
-        self.assertEqual((usage["blocked"], usage["priced_responses"], usage["charged_usd"], usage["committed_usd"]),
-                         (1, 0, 0, 0.01))
+        self.assertEqual((usage["blocked"], usage["responses"], usage["priced_responses"], usage["charged_usd"],
+                          usage["committed_usd"]), (1, 0, 0, 0, 0.01))
+
+    def test_a_commitment_counts_only_this_sandboxs_reservations(self):
+        # The gateway's Shield serves every sandbox from one audit.
+        rows = [{"sandbox_id": "sb-1", "reservation": "r1", "reserved_usd": 0.5},
+                {"sandbox_id": "sb-2", "reservation": "r2", "reserved_usd": 0.7},
+                {"sandbox_id": "sb-1", "phase": "response", "reservation": "r1", "settled_usd": 0.02,
+                 "usage": {"cost": 0.02}},
+                {"sandbox_id": "sb-2", "reservation": "r3", "reserved_usd": 0.4},
+                {"sandbox_id": "sb-2", "phase": "response", "reservation": "r3", "settled_usd": 0.4}]
+        self.assertEqual(self.shield_usage(rows)["committed_usd"], 0.02)
+        self.assertEqual(self.shield_usage(rows, "sb-2")["committed_usd"], 1.1)
 
     def test_charges_keep_their_source(self):
         rows = [{"sandbox_id": "sb-1"}, {"sandbox_id": "sb-1", "phase": "response", "usage": {"cost": 0.25}},
