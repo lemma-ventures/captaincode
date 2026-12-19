@@ -201,6 +201,10 @@ func runAttachedOpenShell(ctx context.Context, task string, steer *Steer) (Resul
 		// A passing turn without its answer is not a success. The answer is
 		// neither cut, which could drop what matters, nor lost: the file stays.
 		ended = attachedAnswerError(answerFile, answerErr)
+	case strings.TrimSpace(string(answer)) == "":
+		// OpenCode emitted no text, for example after one MCP call and
+		// nothing else. The summary alone is not an answer.
+		ended = fmt.Errorf("openshell: the attached run passed but produced no answer; record %s", state)
 	}
 	if report.Sandbox != "" && report.Cleanup != "deleted" {
 		return res, errors.Join(&SandboxLeftError{Sandbox: report.Sandbox, Record: state}, ended)

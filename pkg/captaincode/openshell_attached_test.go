@@ -46,7 +46,9 @@ report = {"verdict": "fail" if mode == "fail" else "pass", "error": "policy refu
                                        "charged_by_source": {"provider": 0.0123}, "committed_usd": None}),
           "worker": {"usage": {"steps": 3, "tool_calls": {"captain-mcp_get_item": 1}}}}
 (state / "attached.json").write_text(json.dumps(report))
-if mode != "no-answer":
+if mode == "blank-answer":
+    (state / "answer.txt").write_text(" \n\t\n")
+elif mode != "no-answer":
     (state / "answer.txt").write_text("x" * int(mode[7:]) if mode.startswith("answer-") else "summary of: " + prompt)
 sys.exit(0 if report["verdict"] == "pass" and mode != "exits-1" else 1)
 `
@@ -148,6 +150,9 @@ func TestAttachedOpenShellFailuresAreErrors(t *testing.T) {
 		{"no-sandbox", "no tools named"}, // a refused setting, not a lost sandbox
 		{"no-report", "no readable report"},
 		{"no-answer", "its answer could not be read"}, // its report says pass
+		// OpenCode emitted no text, for example after one MCP call and nothing else.
+		{"answer-0", "the attached run passed but produced no answer; record "},
+		{"blank-answer", "the attached run passed but produced no answer; record "},
 	} {
 		t.Run(tc.profile, func(t *testing.T) {
 			attachedEnv(t, tc.profile)
