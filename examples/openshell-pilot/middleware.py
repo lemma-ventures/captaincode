@@ -15,13 +15,16 @@ import supervisor_middleware_pb2 as pb
 import supervisor_middleware_pb2_grpc as rpc
 from profiles import (
     PROFILES,
+    anthropic_cost,
     canonical_calls,
+    endpoint,
+    images,
     pin_request,
     profile,
     reservation,
     response_provider,
 )
-from response import committed_spend, encode, response_usage, restore_response
+from response import committed_spend, encode, response_usage, restore_response, upstream_error
 
 LIMIT = 4 * 1024 * 1024
 AUDIENCE = "urn:openshell:extension:middleware:captain-shield"
@@ -33,8 +36,12 @@ OPTIONS = [("grpc.max_receive_message_length", LIMIT + 131072),
 
 
 class Shield(rpc.SupervisorMiddlewareServicer):
-    def __init__(self, binary, key, audit, model, inference="nim", max_cost_usd=None):
+    def __init__(self, binary, key, audit, model, inference="nim", max_cost_usd=None, gateway_id="captain-pilot",
+                 max_requests=None):
         self.binary = str(binary)
+        # Only this gateway's calls are accepted. A gateway signs as
+        # openshell-gateway:<gateway_id>; the Homebrew gateway's id is "openshell".
+        self.issuer = "openshell-gateway:" + gateway_id
         self.key = key
         self.audit = audit
         self.model = model
@@ -47,13 +54,22 @@ class Shield(rpc.SupervisorMiddlewareServicer):
         # from its audit, so a restart never grants spend twice.
         self.limit = None
         self.committed, self.breached = 0.0, False
+        # Without a limit nothing is counted, so a line a crash cut short must
+        # not stop Shield. With one it must: the spend so far is unknown.
+        counted = max_cost_usd is not None or max_requests is not None
+        rows = [json.loads(line) for line in audit.read_text().splitlines()] if counted and audit.exists() else []
+        # The run's request budget, counted from the audit's forwarded
+        # requests, so a restarted Shield never grants a request twice.
+        if max_requests is not None and (type(max_requests) is not int or not 0 < max_requests <= 10000):
+            raise ValueError("invalid request limit")
+        self.max_requests = max_requests
+        self.forwarded = sum(1 for row in rows if "phase" not in row)
         if max_cost_usd is not None:
             if type(max_cost_usd) not in (int, float) or not 0 <= max_cost_usd < 1000:
                 raise ValueError("invalid cost limit")
             if "ceiling" not in self.profile:
                 raise ValueError("a strict cost cap needs a priced lane")
             self.limit = float(max_cost_usd)
-            rows = [json.loads(line) for line in audit.read_text().splitlines()] if audit.exists() else []
             self.committed, self.breached = committed_spend(rows)
 
     def settle(self, charge, usage):
@@ -82,7 +98,7 @@ class Shield(rpc.SupervisorMiddlewareServicer):
             if header.get("typ") != "openshell-ext+jwt" or header.get("alg") != "EdDSA":
                 raise ValueError()
             claims = jwt.decode(token, self.key, algorithms=["EdDSA"], audience=AUDIENCE,
-                                issuer="openshell-gateway:captain-pilot",
+                                issuer=self.issuer,
                                 options={"require": ["exp", "iss", "aud", "caller_kind"]})
             if sandbox is None:
                 supervisor = (claims["caller_kind"] == "supervisor"
@@ -119,7 +135,7 @@ class Shield(rpc.SupervisorMiddlewareServicer):
         target = request.target
         if (request.phase != 1 or target.scheme != "https"
                 or target.host != self.profile["host"] or target.port != 443
-                or target.method != "POST" or target.path != self.profile["base_path"] + "/chat/completions"
+                or target.method != "POST" or target.path != endpoint(self.profile)
                 or target.query or len(request.body) > LIMIT):
             return pb.HttpRequestResult(decision=2, reason_code="outside_pilot_scope")
         try:
@@ -143,6 +159,15 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                 key = (request.context.sandbox_id, request.context.request_id)
                 if len(self.pending) >= 128 or key in self.pending:
                     raise ValueError()
+                if self.max_requests is not None and self.forwarded >= self.max_requests:
+                    refused = {"at": time.time(), "sandbox_id": request.context.sandbox_id,
+                               "request_id": request.context.request_id, "phase": "request_limit",
+                               "forwarded": self.forwarded, "limit": self.max_requests}
+                    with self.audit.open("a") as stream:
+                        stream.write(json.dumps(refused) + "\n")
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    return pb.HttpRequestResult(decision=2, reason_code="shield_request_limit")
                 result = subprocess.run([self.binary], input=encode(upstream), capture_output=True,
                                         timeout=3, check=True)
                 masked = json.loads(result.stdout)
@@ -151,7 +176,8 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                     raise ValueError()
                 charge = None
                 if self.limit is not None:
-                    worst = reservation(body, upstream["max_tokens"], self.inference)
+                    worst = reservation(body, upstream["max_tokens"], self.inference,
+                                        sum(images(m.get("content")) for m in upstream.get("messages", [])))
                     if self.breached or self.committed + worst > self.limit:
                         refused = {"at": time.time(), "sandbox_id": request.context.sandbox_id,
                                    "request_id": request.context.request_id, "phase": "budget_refused",
@@ -165,6 +191,7 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                     self.committed += worst
                 event = {"at": time.time(), "sandbox_id": request.context.sandbox_id,
                          "request_id": request.context.request_id, "inference": self.inference, "model": self.model,
+                         "host": self.profile["host"], "path": endpoint(self.profile),
                          "provider_policy": upstream.get("provider"), "secrets": masked["secrets"],
                          "identities": masked["identities"], "call_ids": call_ids,
                          "body_sha256": hashlib.sha256(body).hexdigest(),
@@ -177,8 +204,11 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                     stream.write(json.dumps(event) + "\n")
                     stream.flush()
                     os.fsync(stream.fileno())
+                self.forwarded += 1
                 offered = {tool["function"]["name"] for tool in original.get("tools", []) if tool.get("type") == "function"}
                 offered.update(function["name"] for function in original.get("functions", []))
+                if self.profile.get("api") == "anthropic":
+                    offered.update(tool["name"] for tool in original.get("tools", []))
                 self.pending[key] = (now, stream_response, masked.get("tool_secrets", {}), offered, charge)
             return pb.HttpRequestResult(decision=1, has_body=True, body=body,
                 header_mutations=[pb.HeaderMutation(write=pb.WriteHeader(
@@ -212,7 +242,7 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                          if h.name.lower() == "content-type"]
                 target_allowed = (target.scheme == "https" and target.host == self.profile["host"]
                                   and target.port == 443 and target.method == "POST"
-                                  and target.path == self.profile["base_path"] + "/chat/completions" and not target.query)
+                                  and target.path == endpoint(self.profile) and not target.query)
                 type_allowed = len(types) == 1 and types[0] == "application/json"
                 inspectable = 2 in preflight.permitted_body_modes and preflight.max_payload_bytes > 0
                 with self.lock:
@@ -224,6 +254,9 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                              "status": preflight.status_code, "target_allowed": bool(target_allowed),
                              "paired": paired,
                              "type_allowed": type_allowed, "whole_body_allowed": inspectable,
+                             # What answered, so a refused error can be traced: header values only.
+                             "content_type": [value[:100] for value in types[:4]],
+                             "server": next((h.value[:100] for h in preflight.headers if h.name.lower() == "server"), None),
                              "encoded": any(h.name.lower() == "content-encoding" for h in preflight.headers),
                              "no_transform": any(h.name.lower() == "cache-control" and "no-transform" in h.value.lower()
                                                  for h in preflight.headers)}
@@ -252,6 +285,10 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                     stage = "provider"
                     # The bill is real even when delivery is refused below.
                     usage = response_usage(unit.data)
+                    if self.profile.get("api") == "anthropic":
+                        priced, unpriced = anthropic_cost(unit.data, self.inference)
+                        usage = dict(usage or {}, **({"cost": priced, "cost_source": "list_price"}
+                                                     if priced is not None else {"unpriced": unpriced}))
                     with self.lock:
                         settled = self.settle(pending[4], usage)
                     observed_provider = response_provider(unit.data, self.inference, preflight.status_code)
@@ -259,14 +296,18 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                         stage = "restore"
                         body, identities, restored_count = restore_response(
                             unit.data, self.restore, limit, stream_response,
-                            tool_secrets=pending[2] if 200 <= preflight.status_code < 300 else None, allowed_tools=pending[3])
+                            tool_secrets=pending[2] if 200 <= preflight.status_code < 300 else None, allowed_tools=pending[3],
+                            api=self.profile.get("api", "openai"))
                         stage = "audit"
                         audit = {"at": time.time(), "sandbox_id": preflight.context.sandbox_id,
                                  "request_id": preflight.context.request_id, "phase": "response",
                                  "provider": observed_provider, "upstream_body_sha256": hashlib.sha256(unit.data).hexdigest(),
-                                 "identities": identities, "tool_secrets_restored": restored_count, "bytes": len(body), "mode": "whole_body"}
+                                 "identities": identities, "tool_secrets_restored": restored_count, "bytes": len(body), "mode": "whole_body",
+                                 "latency_ms": round((time.monotonic() - pending[0]) * 1000)}
                         if usage:
                             audit["usage"] = usage
+                        if not 200 <= preflight.status_code < 300:
+                            audit["upstream_error"] = upstream_error(unit.data)
                         audit.update(settled)
                         with self.audit.open("a") as stream:
                             stream.write(json.dumps(audit) + "\n")
@@ -282,6 +323,8 @@ class Shield(rpc.SupervisorMiddlewareServicer):
                                "status": preflight.status_code, "stage": stage, "error": type(error).__name__,
                                "upstream_body_sha256": hashlib.sha256(unit.data).hexdigest(), "bytes": len(unit.data),
                                **settled}
+                    if not 200 <= preflight.status_code < 300:
+                        blocked["upstream_error"] = upstream_error(unit.data)
                     try:
                         with self.lock, self.audit.open("a") as stream:
                             stream.write(json.dumps(blocked) + "\n")
@@ -304,19 +347,26 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
+    # One address, not every interface. A sandbox reaches the host through
+    # Docker's NAT, so behind a host gateway this is the host's LAN address.
+    parser.add_argument("--host", default="0.0.0.0", help="the address to listen on")
     parser.add_argument("--model", required=True)
     parser.add_argument("--profile", choices=PROFILES, default="nim")
     parser.add_argument("--max-cost-usd", type=float)
+    parser.add_argument("--max-requests", type=int, help="refuse every model request after this many")
+    parser.add_argument("--gateway-id", default="captain-pilot",
+                        help="the gateway_id of the one gateway whose calls are accepted")
     args = parser.parse_args()
     certs = args.state / "certs"
     server = grpc.server(concurrent.futures.ThreadPoolExecutor(max_workers=2), options=OPTIONS)
     service = Shield(args.state / "shield", (certs / "jwt/public.pem").read_text(),
-                     args.state / "shield-audit.jsonl", args.model, args.profile, args.max_cost_usd)
+                     args.state / "shield-audit.jsonl", args.model, args.profile, args.max_cost_usd,
+                     args.gateway_id, args.max_requests)
     rpc.add_SupervisorMiddlewareServicer_to_server(service, server)
     rpc.add_HttpResponsePreReturnServicer_to_server(service, server)
     credentials = grpc.ssl_server_credentials([((certs / "server/tls.key").read_bytes(),
                                                 (certs / "server/tls.crt").read_bytes())])
-    if not server.add_secure_port(f"0.0.0.0:{args.port}", credentials):
+    if not server.add_secure_port(f"{args.host}:{args.port}", credentials):
         raise RuntimeError("middleware listener unavailable")
     server.start()
     server.wait_for_termination()

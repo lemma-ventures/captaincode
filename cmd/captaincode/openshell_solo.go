@@ -64,9 +64,9 @@ func runOpenShellSolo(ctx context.Context, ledger *captaincode.Ledger, ws captai
 	if ctx.Err() != nil {
 		res.Export = nil
 		res.Text = "OpenShell interrupted: no verified export delivered."
-		runErr = ctx.Err()
+		runErr = captaincode.WithSandboxLeft(ctx.Err(), runErr)
 	}
-	if runErr == nil && res.Export == nil {
+	if runErr == nil && res.Export == nil && !res.AnswerOnly {
 		runErr = errors.New("openshell: worker returned no verified export")
 	}
 	saveErr := recordOpenShellSolo(ledger, taskID, attemptID, task, res, runErr)

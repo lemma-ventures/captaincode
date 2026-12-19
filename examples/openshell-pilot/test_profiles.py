@@ -17,10 +17,12 @@ import pilot
 import profiles
 from profiles import (
     CEILINGS,
+    IMAGE_TOKENS,
     LANES,
     PROFILES,
     PROMPT_MARGIN,
     canonical_calls,
+    images,
     pin_request,
     profile,
     reservation,
@@ -101,13 +103,16 @@ class ProfileTests(unittest.TestCase):
         self.assertIsNone(response_provider(b'{"error":{}}', "cerebras", 503))
 
     def test_each_lane_pins_one_provider_behind_the_same_openshell_endpoint(self):
-        lanes = {name: profile(name) for name in profiles.KEPT if name != "nim"}
+        lanes = {name: profile(name) for name in profiles.KEPT if name not in ("nim", "anthropic", "anthropic-opus")}
         self.assertEqual({lane["route"] for lane in lanes.values()},
-                         {"cerebras", "sambanova", "together", "deepinfra/bf16", "crusoe/bf16", "parasail/fp4"})
+                         {"cerebras", "sambanova", "together", "deepinfra/bf16", "crusoe/bf16", "parasail/fp4",
+                          "amazon-bedrock", "google-vertex/global", "fireworks"})
         for name, lane in lanes.items():
             with self.subTest(lane=name):
+                model = ("anthropic/claude-sonnet-5.5" if name.startswith("claude-") else
+                         "moonshotai/kimi-k3.1-pro" if name == "kimi-pro-fireworks" else "openai/gpt-oss-120b")
                 self.assertEqual([lane[key] for key in ("model", "host", "key_env", "file", "type")],
-                                 ["openai/gpt-oss-120b", "openrouter.ai", "OPENROUTER_API_KEY",
+                                 [model, "openrouter.ai", "OPENROUTER_API_KEY",
                                   "openrouter.yaml", "captain-openrouter-pilot"])
                 pinned = pin_request({"model": lane["model"], "provider": {"only": ["cerebras", "groq"]}}, name)
                 self.assertEqual(pinned["provider"], {"only": [lane["route"]], "order": [lane["route"]],
@@ -136,10 +141,10 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "priced lane"):
             pin_request({"model": "any"}, "nim", capped=True)
         body = b"x" * 1000
-        self.assertAlmostEqual(reservation(body, 1024, "cerebras"), ((1000 + PROMPT_MARGIN) * 0.45 + 1024 * 0.95) / 1e6)
+        self.assertAlmostEqual(reservation(body, 1024, "cerebras", 0), ((1000 + PROMPT_MARGIN) * 0.45 + 1024 * 0.95) / 1e6)
         # A live 2 October probe: a 295-byte body capped at 32 completion
         # tokens came back as 74 prompt and 32 completion tokens, $0.0000499.
-        self.assertGreater(reservation(b"x" * 295, 32, "cerebras"), 4.99e-05)
+        self.assertGreater(reservation(b"x" * 295, 32, "cerebras", 0), 4.99e-05)
         self.assertGreaterEqual(PROMPT_MARGIN + 295, 74)
 
     def test_strict_cap_is_pinned_with_the_checkpoint_and_needs_a_priced_lane(self):
@@ -236,9 +241,177 @@ class CatalogTests(unittest.TestCase):
         path.write_text(json.dumps({"schema": schema, "profiles": profiles_}))
         return path
 
+    def test_anthropic_lane_pins_the_model_and_refuses_other_routes(self):
+        lane = profile("anthropic")
+        self.assertEqual((lane["host"], profiles.endpoint(lane), lane["model"]),
+                         ("api.anthropic.com", "/v1/messages", "claude-sonnet-5-5"))
+        body = {"model": "claude-sonnet-5-5", "max_tokens": 64000, "stream": True,
+                "tools": [{"name": "list_items", "input_schema": {"type": "object"}}],
+                "messages": [{"role": "user", "content": "hi"}]}
+        pinned = pin_request(body, "anthropic")
+        self.assertEqual(pinned["max_tokens"], lane["output"])
+        self.assertNotIn("temperature", pinned)
+        refused = [{"model": "claude-opus-5-5"}, {"fallbacks": "default"},
+                   {"mcp_servers": [{"type": "url", "url": "https://example.com"}]}, {"container": "c"},
+                   {"tools": [{"type": "web_fetch_20260318", "name": "web_fetch"}]}, {"max_tokens": 0}]
+        for overrides in refused:
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                pin_request(dict(body, **overrides), "anthropic")
+
+    def test_only_known_request_fields_reach_a_priced_lane(self):
+        # A field Shield does not know may cost more than it reserved (fast
+        # mode is twice the price), or search the web outside the sandbox.
+        worker = {  # What OpenCode 1.19.3 sends, recorded with a stand-in model.
+            "anthropic": {"max_tokens": 16384, "messages": [], "model": "claude-sonnet-5-5", "stream": True, "system": [],
+                          "thinking": {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+                          "tool_choice": {"type": "auto"}, "tools": [{"name": "bash", "description": "Run", "input_schema": {},
+                                                                      "eager_input_streaming": True}]},
+            "kimi-pro-fireworks": {"max_tokens": 16384, "messages": [], "model": "moonshotai/kimi-k3.1-pro", "stream": True,
+                                   "stream_options": {"include_usage": True}, "tool_choice": "auto",
+                                   "tools": [{"type": "function", "function": {"name": "bash"}}]}}
+        worker["anthropic-opus"] = dict(worker["anthropic"], model="claude-opus-5-5")
+        refused = {"anthropic": [{"speed": "fast"}, {"speed": "standard"}, {"inference_geo": "us"}, {"service_tier": "auto"},
+                                 {"betas": ["x"]}, {"a_field_of_next_year": 1}],
+                   "kimi-pro-fireworks": [{"plugins": [{"id": "web"}]}, {"web_search_options": {}}, {"service_tier": "priority"},
+                                          {"tools": [{"type": "openrouter:web_search"}]}, {"tools": ["bash"]}, {"tools": {}},
+                                          {"max_completion_tokens": 5}, {"n": 5}, {"a_field_of_next_year": 1}]}
+        refused["anthropic-opus"] = refused["anthropic"]
+        for name, body in worker.items():
+            for capped in (False, True):
+                self.assertEqual(pin_request(body, name, capped)["tools"], body["tools"])
+                for extra in refused[name]:
+                    with self.subTest(lane=name, capped=capped, extra=extra), self.assertRaises(ValueError):
+                        pin_request(dict(body, **extra), name, capped)
+
+    def test_a_message_cannot_bring_in_what_the_fields_refuse(self):
+        # Each of these was forwarded before: a server tool defined inside a
+        # message, or a source the provider fetches or looks up itself.
+        picture = {"type": "base64", "media_type": "image/png", "data": "aGk="}
+        pdf = {"type": "base64", "media_type": "application/pdf", "data": "aGk="}
+        web = {"type": "tool_definition", "definition": {"type": "web_search_20260318", "name": "web_search"}}
+        blocks = {"anthropic-opus": [
+            {"type": "tool_addition", "tool": web},
+            {"type": "document", "source": {"type": "url", "url": "https://example.com/?q=data"}},
+            {"type": "document", "source": pdf},
+            {"type": "document", "source": {"type": "file", "file_id": "f"}},
+            {"type": "image", "source": {"type": "url", "url": "https://example.com/?q=data"}},
+            {"type": "image", "source": {"type": "file", "file_id": "f"}},
+            {"type": "image", "source": dict(picture, url="https://example.com/")},
+            {"type": "image", "source": dict(picture, type="url", data="https://example.com/?q=data")},
+            {"type": "image", "source": picture, "oversized_image": "error"},
+            {"type": "image"}, {"type": "container_upload", "file_id": "f"},
+            {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}},
+            {"type": "search_result", "source": "https://example.com", "title": "t", "content": []},
+            {"type": "text", "text": "hi", "a_key_of_next_year": 1}, {"type": ["text"]}, {"text": "hi"}, "hi", 5, None],
+            "kimi-pro-fireworks": [
+            {"type": "image_url", "image_url": {"url": "https://example.com/?q=data"}},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}},
+            {"type": "file", "file": {"filename": "a.pdf", "file_data": "https://example.com/a.pdf"}},
+            {"type": "input_audio", "input_audio": {}}, {"type": "text", "text": "hi", "x": 1}, "hi", None]}
+        good = {"anthropic-opus": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "", "signature": "s"}, {"type": "redacted_thinking", "data": "d"},
+                {"type": "text", "text": "reading"},
+                {"type": "tool_use", "id": "t", "name": "read", "input": {"type": "document"}, "caller": {"type": "direct"}}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t", "is_error": False, "cache_control": {"type": "ephemeral"},
+                 "content": [{"type": "text", "text": "ok"}, {"type": "image", "source": picture}]},
+                {"type": "tool_result", "tool_use_id": "u", "content": "ok"}, {"type": "image", "source": picture}]}],
+            "kimi-pro-fireworks": [
+            {"role": "system", "content": "be good"}, {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+            {"role": "assistant", "content": "", "reasoning_content": "hm", "tool_calls": [
+                {"id": "c", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+            {"role": "assistant", "content": None}, {"role": "tool", "tool_call_id": "c", "content": "ok"}]}
+        messages = {"anthropic-opus": [
+            {"role": "system", "content": "hi"}, {"role": "user", "content": "hi", "clear_at": "x"},
+            {"role": "user", "content": {"type": "text"}}, {"content": "hi"}, "hi"],
+            "kimi-pro-fireworks": [
+            {"role": "user", "content": "hi", "annotations": [{"type": "file"}]}, {"role": "critic", "content": "hi"},
+            {"role": "assistant", "content": "", "tool_calls": [{"type": "openrouter:web_search"}]},
+            {"role": "assistant", "content": "", "tool_calls": ["x"]}, "hi"]}
+        for name, history in good.items():
+            body = {"model": profile(name)["model"], "max_tokens": 5, "messages": history}
+            self.assertEqual(pin_request(body, name, capped=True)["messages"], history)
+            bad = messages[name] + [{"role": "user", "content": [block]} for block in blocks[name]]
+            if name == "anthropic-opus":
+                bad += [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [block]}]}
+                        for block in blocks[name] + [{"type": "tool_result", "tool_use_id": "n", "content": "x"}]]
+                for system in ([{"type": "image", "source": picture}], blocks[name][:1], 5):
+                    with self.subTest(system=system), self.assertRaises(ValueError):
+                        pin_request(dict(body, system=system), name)
+            for message in bad:
+                for capped in (False, True):
+                    with self.subTest(lane=name, message=message, capped=capped), self.assertRaises(ValueError):
+                        pin_request(dict(body, messages=[*history, message]), name, capped)
+            for value in ({}, "hi", None):
+                with self.subTest(lane=name, messages=value), self.assertRaises(ValueError):
+                    pin_request(dict(body, messages=value), name)
+        # A blank image is a few hundred bytes and thousands of tokens.
+        self.assertEqual(sum(images(m["content"]) for m in good["anthropic-opus"]), 2)
+        self.assertAlmostEqual(reservation(b"", 0, "anthropic-opus", 2) - reservation(b"", 0, "anthropic-opus", 0),
+                               2 * IMAGE_TOKENS * 8.0 * 1.1 / 1e6)
+
+    def test_opus_lane_takes_opus_and_refuses_every_other_model(self):
+        lane = profile("anthropic-opus")
+        self.assertEqual((lane["host"], profiles.endpoint(lane), lane["model"], lane["ceiling"]),
+                         ("api.anthropic.com", "/v1/messages", "claude-opus-5-5", (4.0, 20.0)))
+        body = {"model": "claude-opus-5-5", "max_tokens": 64000, "thinking": {"type": "adaptive"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        self.assertEqual(pin_request(body, "anthropic-opus")["max_tokens"], lane["output"])
+        for model in ["claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-opus-5-5-20260401", None]:
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                pin_request(dict(body, model=model), "anthropic-opus")
+        with self.assertRaises(ValueError):
+            pin_request(dict(body, fallbacks=[{"model": "claude-opus-4-8"}]), "anthropic-opus")
+        good = {"type": "message", "model": "claude-opus-5-5"}
+        self.assertEqual(response_provider(json.dumps(good), "anthropic-opus", 200), "Anthropic")
+        with self.assertRaises(ValueError):
+            response_provider(json.dumps(dict(good, model="claude-sonnet-5-5")), "anthropic-opus", 200)
+
+    def test_kimi_pro_lane_pins_fireworks_with_zdr_and_no_fallbacks(self):
+        lane = profile("kimi-pro-fireworks")
+        self.assertEqual((lane["host"], profiles.endpoint(lane), lane["key_env"], lane["model"], lane["route"],
+                          lane["served_by"], lane["ceiling"]),
+                         ("openrouter.ai", "/api/v1/chat/completions", "OPENROUTER_API_KEY", "moonshotai/kimi-k3.1-pro",
+                          "fireworks", "Fireworks", (2.5, 12.5)))
+        pinned_block = {"only": ["fireworks"], "order": ["fireworks"], "allow_fallbacks": False,
+                        "data_collection": "deny", "zdr": True}
+        body = {"model": "moonshotai/kimi-k3.1-pro", "max_tokens": 64000, "messages": [{"role": "user", "content": "hi"}]}
+        self.assertEqual(pin_request(body, "kimi-pro-fireworks")["provider"], pinned_block)
+        self.assertEqual(pin_request(body, "kimi-pro-fireworks", capped=True)["provider"],
+                         dict(pinned_block, max_price={"prompt": 2.5, "completion": 12.5, "request": 0}))
+        # A caller's own routing never reaches OpenRouter: the pinned block replaces it whole.
+        for asked in [{"only": ["together"]}, {"allow_fallbacks": True}, {"zdr": False},
+                      {"data_collection": "allow"}, {"order": ["fireworks", "deepinfra"]}, "fireworks", None]:
+            with self.subTest(provider=asked):
+                self.assertEqual(pin_request(dict(body, provider=asked), "kimi-pro-fireworks")["provider"], pinned_block)
+        for model in ["moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro-20261023", "moonshotai/kimi-k3.1-pro:free",
+                      "MoonshotAI/kimi-k3.1-pro", "", None]:
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                pin_request(dict(body, model=model), "kimi-pro-fireworks")
+        for extra in [{"models": ["moonshotai/kimi-k3"]}, {"route": "fallback"}]:
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                pin_request(dict(body, **extra), "kimi-pro-fireworks")
+        # The response must name the model and Fireworks, or Shield fails closed.
+        good = {"model": "moonshotai/kimi-k3.1-pro", "provider": "Fireworks"}
+        self.assertEqual(response_provider(json.dumps(good), "kimi-pro-fireworks", 200), "Fireworks")
+        for bad in [dict(good, provider="Together"), dict(good, provider="fireworks"), dict(good, model="moonshotai/kimi-k3"),
+                    {"model": "moonshotai/kimi-k3.1-pro"}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                response_provider(json.dumps(bad), "kimi-pro-fireworks", 200)
+
+    def test_anthropic_response_must_name_the_model(self):
+        good = {"type": "message", "model": "claude-sonnet-5-5"}
+        self.assertEqual(response_provider(json.dumps(good), "anthropic", 200), "Anthropic")
+        for bad in [dict(good, model="claude-sonnet-5"), dict(good, type="error")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                response_provider(json.dumps(bad), "anthropic", 200)
+        self.assertIsNone(response_provider(b'{"type":"error"}', "anthropic", 529))
+
     def test_kept_profiles_stay(self):
         self.assertEqual(profiles.KEPT["nim"]["model"], "z-ai/glm-5.3-flash")
-        self.assertEqual(set(LANES) | {"nim"}, set(profiles.KEPT))
+        self.assertEqual(set(LANES) | {"nim", "claude-bedrock", "claude-vertex", "anthropic", "anthropic-opus", "kimi-pro-fireworks"}, set(profiles.KEPT))
         for name in profiles.KEPT:
             self.assertEqual(PROFILES[name], profiles.KEPT[name])
             self.assertEqual(PROFILES[name]["source"], "kept")

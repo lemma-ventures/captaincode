@@ -1,0 +1,22 @@
+id: captain-anthropic-pilot
+display_name: Captain Anthropic pilot
+category: inference
+inference_capable: true
+credentials:
+  - name: api_key
+    env_vars: [ANTHROPIC_API_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+discovery:
+  credentials: [api_key]
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow:
+          method: POST
+          path: /v1/messages
+binaries: [/usr/local/bin/opencode, /usr/bin/curl]

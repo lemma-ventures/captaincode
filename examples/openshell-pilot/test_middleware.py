@@ -76,6 +76,104 @@ class ShieldTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             self.service.EvaluateHttpRequest(self.request(), self.context())
 
+    def test_anthropic_lane_forwards_only_the_pinned_messages_request(self):
+        service = m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(),
+                           self.path / "audit.jsonl", "claude-sonnet-5-5", inference="anthropic")
+        request = self.request()
+        request.target.host, request.target.path = "api.anthropic.com", "/v1/messages"
+        request.body = json.dumps({"model": "claude-sonnet-5-5", "max_tokens": 64000, "stream": True,
+                                   "messages": [{"role": "user", "content": m.CANARY}]}).encode()
+        result = service.EvaluateHttpRequest(request, self.context())
+        self.assertEqual(result.decision, 1)
+        forwarded = json.loads(result.body)
+        self.assertEqual((forwarded["stream"], forwarded["max_tokens"]), (False, 16384))
+        self.assertNotIn(m.CANARY, result.body.decode())
+        event = json.loads(service.audit.read_text())
+        self.assertEqual((event["host"], event["path"]), ("api.anthropic.com", "/v1/messages"))
+        for host, path, body in [("openrouter.ai", "/v1/messages", None), ("api.anthropic.com", "/v1/complete", None),
+                                 ("api.anthropic.com", "/v1/messages", {"model": "claude-sonnet-5-5", "max_tokens": 1,
+                                  "fallbacks": "default", "messages": []})]:
+            request.target.host, request.target.path = host, path
+            request.context.request_id = "r-" + host + path
+            if body is not None:
+                request.body = json.dumps(body).encode()
+            with self.subTest(host=host, path=path):
+                self.assertEqual(service.EvaluateHttpRequest(request, self.context()).decision, 2)
+
+    def test_opus_shield_forwards_opus_and_refuses_sonnet(self):
+        service = m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(),
+                           self.path / "audit.jsonl", "claude-opus-5-5", inference="anthropic-opus")
+        request = self.request()
+        request.target.host, request.target.path = "api.anthropic.com", "/v1/messages"
+        for request_id, model, decision in [("r-1", "claude-opus-5-5", 1), ("r-2", "claude-sonnet-5-5", 2),
+                                            ("r-3", "claude-opus-5", 2)]:
+            request.context.request_id = request_id
+            request.body = json.dumps({"model": model, "max_tokens": 1024,
+                                       "messages": [{"role": "user", "content": "hi"}]}).encode()
+            with self.subTest(model=model):
+                self.assertEqual(service.EvaluateHttpRequest(request, self.context()).decision, decision)
+        # Context management runs billed iterations that the reply's usage does not count.
+        for index, extra in enumerate([{"context_management": {"edits": [{"type": "compact_20260112"}]}},
+                                       {"compaction": {"trigger": 150000}}]):
+            request.context.request_id = f"r-cm-{index}"
+            request.body = json.dumps(dict({"model": "claude-opus-5-5", "max_tokens": 1024,
+                                            "messages": [{"role": "user", "content": "hi"}]}, **extra)).encode()
+            with self.subTest(extra=list(extra)):
+                self.assertEqual(service.EvaluateHttpRequest(request, self.context()).decision, 2)
+
+    def test_kimi_pro_shield_forwards_only_kimi_pro_pinned_to_fireworks(self):
+        service = m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(), self.path / "audit.jsonl",
+                           "moonshotai/kimi-k3.1-pro", inference="kimi-pro-fireworks", max_cost_usd=5)
+        request = self.request()
+        request.target.host, request.target.path = "openrouter.ai", "/api/v1/chat/completions"
+        for request_id, model, decision in [("r-1", "moonshotai/kimi-k3.1-pro", 1), ("r-2", "moonshotai/kimi-k3", 2),
+                                            ("r-3", "anthropic/claude-opus-5.5", 2)]:
+            request.context.request_id = request_id
+            request.body = json.dumps({"model": model, "max_tokens": 1024, "messages": [{"role": "user", "content": "hi"}],
+                                       "provider": {"only": ["together"], "allow_fallbacks": True, "zdr": False}}).encode()
+            with self.subTest(model=model):
+                result = service.EvaluateHttpRequest(request, self.context())
+                self.assertEqual(result.decision, decision)
+                if decision == 1:
+                    self.assertEqual(json.loads(result.body)["provider"],
+                                     {"only": ["fireworks"], "order": ["fireworks"], "allow_fallbacks": False,
+                                      "data_collection": "deny", "zdr": True,
+                                      "max_price": {"prompt": 2.5, "completion": 12.5, "request": 0}})
+        rows = [json.loads(line) for line in service.audit.read_text().splitlines()]
+        self.assertEqual(sum(1 for row in rows if "phase" not in row), 1)
+
+    def test_request_budget_refuses_the_next_request_and_survives_a_restart(self):
+        def shield():
+            return m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(), self.path / "audit.jsonl",
+                            "test-model", max_requests=2)
+
+        service, request = shield(), self.request()
+        for number in range(3):
+            request.context.request_id = f"r-{number}"
+            result = service.EvaluateHttpRequest(request, self.context())
+            self.assertEqual(result.decision, 1 if number < 2 else 2)
+        self.assertEqual(result.reason_code, "shield_request_limit")
+        self.assertEqual(json.loads(service.audit.read_text().splitlines()[-1])["phase"], "request_limit")
+        request.context.request_id = "r-after-restart"
+        self.assertEqual(shield().EvaluateHttpRequest(request, self.context()).decision, 2)
+        unlimited = m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(), self.path / "other.jsonl",
+                             "test-model")
+        for number in range(3):
+            request.context.request_id = f"u-{number}"
+            self.assertEqual(unlimited.EvaluateHttpRequest(request, self.context()).decision, 1)
+        for bad in [0, -1, 1.5, "2"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(), self.path / "x.jsonl",
+                         "test-model", max_requests=bad)
+
+    def test_only_the_named_gateway_is_accepted(self):
+        service = m.Shield(os.environ["PILOT_SHIELD_BIN"], self.signer.public_key(),
+                           self.path / "audit.jsonl", "test-model", gateway_id="openshell")
+        self.assertEqual(service.EvaluateHttpRequest(self.request(),
+                         self.context(iss="openshell-gateway:openshell")).decision, 1)
+        with self.assertRaises(Rejected):
+            service.EvaluateHttpRequest(self.request(), self.context())
+
     def test_closed_scope(self):
         for field, value in [("scheme", "http"), ("host", "example.com"), ("path", "/v1/models"),
                              ("method", "GET"), ("port", 8443), ("query", "x=y")]:
@@ -340,6 +438,70 @@ class ShieldTests(unittest.TestCase):
         self.service.pending = {("s-1", str(i)): (time.monotonic(), True) for i in range(128)}
         self.assertEqual(self.service.EvaluateHttpRequest(self.request(), self.context()).decision, 2)
 
+    def test_refused_response_head_records_what_answered(self):
+        # A live run got a 400 that was not JSON: Shield refused it unread and
+        # the audit could not say whether the provider or an edge proxy answered.
+        cases = [([("content-type", "text/html; charset=UTF-8"), ("server", "cloudflare")], ["text/html"], "cloudflare"),
+                 ([("content-type", "application/json"), ("content-type", "text/plain")],
+                  ["application/json", "text/plain"], None),
+                 ([], [], None),
+                 ([("content-type", "x" * 500), ("server", "y" * 500)], ["x" * 100], "y" * 100)]
+        for headers, content_type, server in cases:
+            with self.subTest(headers=headers[:1]):
+                head = self.response_head(status_code=400, headers=[m.pb.HttpHeader(name=n, value=v) for n, v in headers])
+                results = list(self.service.Evaluate(iter([head]), self.context()))
+                self.assertEqual(results[0].preflight_result.WhichOneof("action"), "block_delivery")
+                row = json.loads(self.service.audit.read_text().splitlines()[-1])
+                self.assertEqual((row["phase"], row["status"], row["type_allowed"]), ("response_preflight", 400, False))
+                self.assertEqual((row["content_type"], row["server"]), (content_type, server))
+
+    def test_provider_error_is_recorded_as_structure_never_text(self):
+        # Provider messages can quote the request: a marker from the request
+        # must not reach the audit through the message, the type or metadata.
+        marker = "prompt-fragment-7"
+        message = f"1 validation error: input_value='{marker}'"
+        error = {"error": {"message": message, "code": 400, "type": "invalid_request_error",
+                           "metadata": {"provider_name": "Fireworks", "raw": marker}}}
+        head = self.response_head(status_code=400)
+        results = list(self.service.Evaluate(iter([head, self.response_body(json.dumps(error).encode())]), self.context()))
+        self.assertEqual(json.loads(results[1].body_result.transform.data), error)
+        row = json.loads(self.service.audit.read_text().splitlines()[-1])
+        self.assertEqual((row["phase"], row["upstream_error"]), ("response", {
+            "code": 400, "type": "invalid_request_error", "provider": "Fireworks",
+            "message_sha256": hashlib.sha256(message.encode()).hexdigest(), "message_chars": len(message)}))
+        echoed = {"error": {"message": marker, "code": f"bad {marker}", "type": f"{marker} here",
+                            "metadata": {"provider_name": "x" * 65}}}
+        cases = [(json.dumps(echoed).encode(), {"code": None, "type": None, "provider": None,
+                  "message_sha256": hashlib.sha256(marker.encode()).hexdigest(), "message_chars": len(marker)}),
+                 (b'{"error":{"code":"rate_limited\\n","message":7,"metadata":[]}}',
+                  {"code": None, "type": None, "provider": None, "message_sha256": None, "message_chars": None}),
+                 (b"<html>Bad Request</html>", None), (b'{"error":"flat"}', None)]
+        for body, expected in cases:
+            with self.subTest(body=body[:30]):
+                head = self.response_head(status_code=400)
+                list(self.service.Evaluate(iter([head, self.response_body(body)]), self.context()))
+                self.assertEqual(json.loads(self.service.audit.read_text().splitlines()[-1])["upstream_error"], expected)
+        self.assertNotIn(marker, self.service.audit.read_text())
+        # JSON allows a lone surrogate, which UTF-8 refuses. Restoration has
+        # always refused such a body; the blocked row must still be written.
+        surrogate = b'{"error":{"message":"bad \\ud800 x","code":400}}'
+        for overrides, stage in [({}, "restore"), ({"sequence": 2}, "unit")]:
+            with self.subTest(stage=stage):
+                head = self.response_head(status_code=400)
+                results = list(self.service.Evaluate(iter([head, self.response_body(surrogate, **overrides)]), self.context()))
+                self.assertEqual(results[1].body_result.WhichOneof("action"), "block_delivery")
+                row = json.loads(self.service.audit.read_text().splitlines()[-1])
+                self.assertEqual((row["phase"], row["stage"], row["upstream_error"]["code"],
+                                  row["upstream_error"]["message_chars"]), ("response_blocked", stage, 400, 7))
+        head = self.response_head(status_code=400)
+        results = list(self.service.Evaluate(iter([head, self.response_body(sequence=2)]), self.context()))
+        self.assertEqual(results[1].body_result.WhichOneof("action"), "block_delivery")
+        row = json.loads(self.service.audit.read_text().splitlines()[-1])
+        self.assertEqual((row["phase"], row["upstream_error"]), ("response_blocked", None))
+        head = self.response_head()
+        list(self.service.Evaluate(iter([head, self.response_body()]), self.context()))
+        self.assertNotIn("upstream_error", json.loads(self.service.audit.read_text().splitlines()[-1]))
+
     def test_tool_secret_round_trip_is_scoped_to_masked_request(self):
         request = self.request()
         value = json.loads(request.body)
@@ -400,6 +562,144 @@ class ShieldTests(unittest.TestCase):
         self.assertIn(handle.encode(), results[1].body_result.transform.data)
         self.assertNotIn(m.CANARY.encode(), results[1].body_result.transform.data)
 
+    def test_opus_cap_settles_from_anthropic_token_counts(self):
+        # A live Opus run kept every whole reservation (Anthropic sends no
+        # bill), so a $5 cap tripped long before $5 was spent.
+        self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                "claude-opus-5-5", "anthropic-opus", 5)
+        # The usage block of a real Opus reply from that run, as Anthropic shapes it.
+        real = {"input_tokens": 4, "cache_creation_input_tokens": 6653, "cache_read_input_tokens": 0,
+                "cache_creation": {"ephemeral_5m_input_tokens": 6653, "ephemeral_1h_input_tokens": 0},
+                "output_tokens": 65, "service_tier": "standard", "inference_geo": "global"}
+        reserved = self.opus_exchange("r-0", real)
+        from profiles import PROMPT_MARGIN
+        self.assertAlmostEqual(reserved, ((self.forwarded_bytes + PROMPT_MARGIN) * 8.0 + 1024 * 20.0) * 1.1 / 1e6,
+                               msg="the worst case prices every prompt token as a cache write, served in the US")
+        bill = (4 * 4.0 + 65 * 20.0 + 6653 * 8.0) / 1_000_000
+        row = self.rows()[-1]
+        self.assertEqual((row["phase"], row["settled_usd"], row["usage"]["cost_source"]), ("response", bill, "list_price"))
+        self.assertAlmostEqual(self.service.committed, bill)
+        self.assertLess(bill, reserved)
+        self.assertAlmostEqual(m.Shield(self.service.binary, self.signer.public_key(), self.service.audit,
+                                        "claude-opus-5-5", "anthropic-opus", 5).committed, bill)
+        self.assertNotIn("unpriced", row["usage"])
+        # Usage Shield cannot price keeps the whole reservation, and the audit
+        # says why from a fixed set of reasons.
+        opus = "claude-opus-5-5"
+        unpriced = [("no usage", None, opus, "usage_keys"),
+                    ("no output count", {"input_tokens": 4, "service_tier": "standard"}, opus, "counts"),
+                    ("text count", dict(real, input_tokens="4"), opus, "counts"),
+                    ("negative count", dict(real, output_tokens=-1), opus, "counts"),
+                    ("bad cache count", dict(real, cache_read_input_tokens=1.5), opus, "counts"),
+                    ("bad output detail", dict(real, output_tokens_details={"thinking_tokens": "9"}), opus, "counts"),
+                    ("unknown output detail", dict(real, output_tokens_details={"billed_extra": 1}), opus, "counts"),
+                    ("more thinking than output", dict(real, output_tokens_details={"thinking_tokens": 66}), opus, "counts"),
+                    ("fast mode", dict(real, speed="fast"), opus, "price_option"),
+                    ("priority tier", dict(real, service_tier="priority"), opus, "price_option"),
+                    ("no tier", {k: v for k, v in real.items() if k != "service_tier"}, opus, "price_option"),
+                    ("regional", dict(real, inference_geo="us"), opus, "price_option"),
+                    ("compaction step", dict(real, iterations=[{"type": "compaction", "input_tokens": 500000,
+                                                                "output_tokens": 4000}]), opus, "iterations"),
+                    ("paid web search", dict(real, server_tool_use={"web_search_requests": 3}), opus, "server_tools"),
+                    ("unknown key", dict(real, batch_discount_tokens=7), opus, "usage_keys"),
+                    ("cache split", dict(real, cache_creation={"ephemeral_5m_input_tokens": 1}), opus, "cache_creation"),
+                    ("other model", real, "claude-opus-5", "model")]
+        for index, (case, usage, model, reason) in enumerate(unpriced, 1):
+            with self.subTest(case=case):
+                before = self.service.committed
+                reserved = self.opus_exchange(f"r-{index}", usage, model)
+                row = self.rows()[-1]
+                self.assertEqual(row["settled_usd"], reserved)
+                if reason == "model":
+                    # The reply is refused too; a blocked row carries no usage.
+                    self.assertEqual((row["phase"], row["stage"]), ("response_blocked", "provider"))
+                else:
+                    self.assertEqual((row["usage"]["unpriced"], "cost_source" in row["usage"]), (reason, False))
+                self.assertAlmostEqual(self.service.committed, before + reserved)
+        zero_tools = dict(real, server_tool_use={"web_search_requests": 0, "web_fetch_requests": 0}, iterations=[],
+                          output_tokens_details={"thinking_tokens": 65})
+        self.opus_exchange("r-zero-tools", zero_tools)
+        self.assertEqual(self.rows()[-1]["usage"]["cost_source"], "list_price")
+
+    def test_a_request_for_a_dearer_price_is_never_forwarded(self):
+        self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                "claude-opus-5-5", "anthropic-opus", 5)
+        for index, extra in enumerate([{"speed": "fast"}, {"inference_geo": "us"}, {"a_field_of_next_year": 1}]):
+            with self.subTest(extra=extra):
+                request = self.opus_request(f"r-{index}")
+                request.body = json.dumps(dict(json.loads(request.body), **extra)).encode()
+                self.assertEqual(self.service.EvaluateHttpRequest(request, self.context()).decision, 2)
+        self.assertEqual((self.service.committed, self.service.forwarded), (0.0, 0))
+        self.assertEqual(self.service.EvaluateHttpRequest(self.opus_request("r-9"), self.context()).decision, 1)
+
+    def test_an_image_is_reserved_at_its_most_tokens_and_a_document_is_refused(self):
+        from profiles import IMAGE_TOKENS, PROMPT_MARGIN
+        self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                "claude-opus-5-5", "anthropic-opus", 5)
+        def holding(request_id, kind, source):
+            request = self.opus_request(request_id)
+            result = {"type": "tool_result", "tool_use_id": "t", "content": [{"type": kind, "source": source}]}
+            request.body = json.dumps(dict(json.loads(request.body), messages=[{"role": "user", "content": [result]}])).encode()
+            return self.service.EvaluateHttpRequest(request, self.context())
+        for index, (kind, source) in enumerate([("document", {"type": "url", "url": "https://example.com/"}),
+                                                ("image", {"type": "url", "url": "https://example.com/"})]):
+            self.assertEqual(holding(f"r-{index}", kind, source).decision, 2)
+        self.assertEqual((self.service.committed, self.service.forwarded), (0.0, 0))
+        result = holding("r-9", "image", {"type": "base64", "media_type": "image/png", "data": "aGk="})
+        self.assertEqual(result.decision, 1)
+        self.assertAlmostEqual(self.service.committed, (
+            (len(result.body) + PROMPT_MARGIN + IMAGE_TOKENS) * 8.0 + json.loads(result.body)["max_tokens"] * 20.0) * 1.1 / 1e6)
+
+    def test_only_a_shield_with_a_limit_needs_a_readable_audit(self):
+        # A crash can leave half a line. Without a limit nothing is counted
+        # from the audit, so it must not stop Shield; with one, the spend
+        # already made is unknown and it must.
+        audit = self.path / "broken.jsonl"
+        audit.write_text('{"at": 1}\n{"at": 2, "pha')
+        m.Shield(self.service.binary, self.signer.public_key(), audit, "claude-opus-5-5", "anthropic-opus")
+        for limit in ({"max_cost_usd": 5}, {"max_requests": 5}):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                m.Shield(self.service.binary, self.signer.public_key(), audit, "claude-opus-5-5", "anthropic-opus", **limit)
+
+    def test_opus_bill_above_its_reservation_is_counted_whole_and_stops_the_lane(self):
+        self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
+                                "claude-opus-5-5", "anthropic-opus", 5)
+        huge = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 200_000, "service_tier": "standard"}
+        reserved = self.opus_exchange("r-1", huge)
+        row = self.rows()[-1]
+        self.assertEqual((row["settled_usd"], row["budget_breached"]), (1.6, True))
+        self.assertGreater(1.6, reserved)
+        self.assertAlmostEqual(self.service.committed, 1.6)
+        request = self.opus_request("r-2")
+        self.assertEqual(self.service.EvaluateHttpRequest(request, self.context()).decision, 2)
+
+    def opus_request(self, request_id):
+        request = self.request()
+        request.context.request_id = request_id
+        request.target.host, request.target.path = "api.anthropic.com", "/v1/messages"
+        request.body = json.dumps({"model": "claude-opus-5-5", "max_tokens": 1024,
+                                   # The size of that run's second request, whose reply cached 6653 tokens.
+                                   "messages": [{"role": "user", "content": "fix it " + "x" * 18700}]}).encode()
+        return request
+
+    def opus_exchange(self, request_id, usage, model="claude-opus-5-5"):
+        """Forward one Opus request and deliver a reply; return its reservation."""
+        result = self.service.EvaluateHttpRequest(self.opus_request(request_id), self.context())
+        self.assertEqual(result.decision, 1)
+        reserved, self.forwarded_bytes = self.rows()[-1]["reserved_usd"], self.rows()[-1]["body_bytes"]
+        request = self.opus_request(request_id)
+        head = m.pb.HttpResponseEvent(preflight=m.pb.HttpResponsePreflight(
+            context=request.context, target=request.target, status_code=200,
+            max_payload_bytes=m.LIMIT, permitted_body_modes=[2],
+            headers=[m.pb.HttpHeader(name="content-type", value="application/json")]))
+        value = {"id": "msg_1", "type": "message", "role": "assistant", "model": model,
+                 "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn", "stop_sequence": None}
+        if usage is not None:
+            value["usage"] = usage
+        list(self.service.Evaluate(iter([head, self.response_body(json.dumps(value).encode())]), self.context()))
+        return reserved
+
     def capped(self, limit):
         from profiles import profile
         self.service = m.Shield(self.service.binary, self.signer.public_key(), self.path / "audit.jsonl",
@@ -436,7 +736,7 @@ class ShieldTests(unittest.TestCase):
         result = service.EvaluateHttpRequest(first, self.context())
         self.assertEqual(result.decision, 1)
         self.assertEqual(json.loads(result.body)["provider"]["max_price"], {"prompt": 0.45, "completion": 0.95, "request": 0})
-        worst = reservation(result.body, 1024, "cerebras")
+        worst = reservation(result.body, 1024, "cerebras", 0)
         self.assertAlmostEqual(service.committed, worst)
         request_row = self.rows()[-1]
         self.assertEqual((request_row["reserved_usd"], request_row["body_bytes"]), (worst, len(result.body)))

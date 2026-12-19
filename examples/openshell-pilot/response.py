@@ -1,7 +1,9 @@
+import hashlib
 import json
 import re
 
 HANDLE = re.compile(r"\[\[secret:[a-z\-]+:[0-9a-f]{6}\]\]")
+NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
 
 def encode(value):
@@ -29,8 +31,11 @@ def response_usage(body):
     if not isinstance(usage, dict):
         return None
     details = usage.get("completion_tokens_details")
-    counts = {"prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens"),
-              "reasoning_tokens": details.get("reasoning_tokens") if isinstance(details, dict) else None}
+    counts = {"prompt_tokens": usage.get("prompt_tokens", usage.get("input_tokens")),
+              "completion_tokens": usage.get("completion_tokens", usage.get("output_tokens")),
+              "reasoning_tokens": details.get("reasoning_tokens") if isinstance(details, dict) else None,
+              "cache_read_tokens": usage.get("cache_read_input_tokens"),
+              "cache_write_tokens": usage.get("cache_creation_input_tokens")}
     found = {key: n for key, n in counts.items() if type(n) is int and 0 <= n < 1 << 32}
     cost = usage.get("cost")
     # A range check, not math.isfinite: it also refuses NaN and infinity, and
@@ -38,6 +43,31 @@ def response_usage(body):
     if type(cost) in (int, float) and 0 <= cost < 1000:
         found["cost"] = float(cost)
     return found or None
+
+
+def upstream_error(body):
+    """Structured facts about the provider's error, for the audit, never its
+    text: a provider's message can quote the request (a schema error, a tool
+    argument, a moderation hit). Names pass only when they look like names."""
+    try:
+        value = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    error = value.get("error") if isinstance(value, dict) else None
+    if not isinstance(error, dict):
+        return None
+    metadata = error.get("metadata")
+    code = error.get("code")
+    message = error.get("message")
+    return {"code": code if (type(code) is int and 0 <= code < 1000) else name(code),
+            "type": name(error.get("type")),
+            "provider": name(metadata.get("provider_name")) if isinstance(metadata, dict) else None,
+            "message_sha256": hashlib.sha256(message.encode("utf-8", "surrogatepass")).hexdigest() if type(message) is str else None,
+            "message_chars": len(message) if type(message) is str else None}
+
+
+def name(value):
+    return value if type(value) is str and NAME.fullmatch(value) else None
 
 
 def committed_spend(rows):
@@ -58,7 +88,7 @@ def committed_spend(rows):
     return sum(settled.get(token, value) for token, value in reserved.items()), breached
 
 
-def restore_response(body, restore, limit, stream=False, tool_secrets=None, allowed_tools=None):
+def restore_response(body, restore, limit, stream=False, tool_secrets=None, allowed_tools=None, api="openai"):
     if len(body) > limit:
         raise ValueError("response exceeds limit")
     value = json.loads(body)
@@ -108,7 +138,17 @@ def restore_response(body, restore, limit, stream=False, tool_secrets=None, allo
                     raise ValueError("tool was not offered in this request")
                 function["arguments"] = walk(function["arguments"])
             function["arguments"] = encode(function["arguments"]).decode()
-    output = completion_events(restored) if stream else encode(restored)
+    for block in tool_uses(restored) if api == "anthropic" else []:
+        if tool_secrets is not None and HANDLE.search(encode(block.get("input")).decode()):
+            if block.get("name") not in (allowed_tools or set()):
+                raise ValueError("tool was not offered in this request")
+            block["input"] = walk(block["input"])
+    if not stream:
+        output = encode(restored)
+    elif api == "anthropic":
+        output = message_events(restored)
+    else:
+        output = completion_events(restored)
     if len(output) > limit:
         raise ValueError("restored response exceeds limit")
     return output, count, restored_count
@@ -141,3 +181,50 @@ def completion_events(value):
     if value.get("usage") is not None:
         events.append(dict(base, choices=[], usage=value["usage"]))
     return b"".join(b"data: " + encode(event) + b"\n\n" for event in events) + b"data: [DONE]\n\n"
+
+
+def tool_uses(value):
+    content = value.get("content", [])
+    if not isinstance(content, list):
+        raise ValueError("invalid message content")
+    return [block for block in content if isinstance(block, dict) and block.get("type") == "tool_use"]
+
+
+def message_events(value):
+    """One whole Messages API response as the event stream a streaming
+    request gets: Shield asks the provider for the whole response, so it can
+    check and restore it before the worker sees any of it."""
+    if value.get("type") != "message" or value.get("role") != "assistant" or not isinstance(value.get("content"), list):
+        raise ValueError("invalid message")
+    if not isinstance(value.get("stop_reason"), str):
+        raise TypeError("incomplete message")
+    usage = value.get("usage") or {}
+    start = dict(value, content=[], stop_reason=None, stop_sequence=None)
+    events = [("message_start", {"type": "message_start", "message": start})]
+    for index, block in enumerate(value["content"]):
+        if not isinstance(block, dict) or not isinstance(block.get("type"), str):
+            raise ValueError("invalid content block")
+        kind, deltas = block["type"], []
+        if kind == "text":
+            opening = dict(block, text="")
+            deltas.append({"type": "text_delta", "text": block["text"]})
+        elif kind == "tool_use":
+            opening = dict(block, input={})
+            deltas.append({"type": "input_json_delta", "partial_json": encode(block["input"]).decode()})
+        elif kind == "thinking":
+            opening = dict(block, thinking="", signature="")
+            if block.get("thinking"):
+                deltas.append({"type": "thinking_delta", "thinking": block["thinking"]})
+            deltas.append({"type": "signature_delta", "signature": block.get("signature", "")})
+        else:
+            # Blocks that never stream in parts, such as redacted_thinking.
+            opening = block
+        events.append(("content_block_start", {"type": "content_block_start", "index": index, "content_block": opening}))
+        events.extend(("content_block_delta", {"type": "content_block_delta", "index": index, "delta": delta})
+                      for delta in deltas)
+        events.append(("content_block_stop", {"type": "content_block_stop", "index": index}))
+    events.append(("message_delta", {"type": "message_delta",
+                                     "delta": {"stop_reason": value["stop_reason"], "stop_sequence": value.get("stop_sequence")},
+                                     "usage": usage}))
+    events.append(("message_stop", {"type": "message_stop"}))
+    return b"".join(b"event: " + name.encode() + b"\ndata: " + encode(event) + b"\n\n" for name, event in events)

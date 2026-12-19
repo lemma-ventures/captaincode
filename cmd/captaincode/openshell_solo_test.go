@@ -168,6 +168,41 @@ func TestOpenShellSoloExportSurvivesReloadWithoutClaimingHostEdits(t *testing.T)
 	}
 }
 
+// Ctrl-C in the terminal, with attached.py unable to delete its sandbox.
+func TestOpenShellSoloStoppedRunStillNamesASandboxLeftRunning(t *testing.T) {
+	home, pilot := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CAPTAIN_OPENSHELL_ATTACH", "1")
+	t.Setenv("CAPTAIN_OPENSHELL_PILOT", pilot)
+	require.NoError(t, os.WriteFile(filepath.Join(pilot, "attached.py"), []byte(`import json, signal, sys, time
+from pathlib import Path
+state = Path(sys.argv[sys.argv.index("--state") + 1])
+def stop(*_):
+    (state / "attached.json").write_text(json.dumps({"verdict": "fail", "cleanup": "delete not confirmed", "sandbox": "cc-mcp-7"}))
+    sys.exit(1)
+signal.signal(signal.SIGTERM, stop)
+(state / "started").write_text("")
+time.sleep(60)
+`), 0o600))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if found, _ := filepath.Glob(filepath.Join(home, ".captaincode", "openshell", "*", "started")); len(found) == 1 {
+				cancel()
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	ledger, err := captaincode.LoadLedger()
+	require.NoError(t, err)
+	err = runOpenShellSolo(ctx, ledger, captaincode.Workspace{Dir: t.TempDir()}, "read the report", "", io.Discard)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "sandbox cc-mcp-7 was not confirmed deleted")
+	require.Len(t, ledger.AttemptStates, 1)
+	assert.Equal(t, captaincode.StateCancelled, ledger.AttemptStates[0].State)
+}
+
 func TestOpenShellCancellationThatWinsTheRaceKeepsNoExport(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ledger, err := captaincode.LoadLedger()

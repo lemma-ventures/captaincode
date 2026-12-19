@@ -404,9 +404,12 @@ type Result struct {
 	OpenShellAttempts *OpenShellAttemptUsage
 	AdvisoryReview    *AdvisoryReview
 	Export            *VerifiedExport
-	Text              string
-	Tokens            int
-	CostUSD           float64 // real $ cost when the leg reports it (claude -p); 0 for subscription legs with no per-call price
+	// AnswerOnly marks a sandbox answer that changes no repository file (an
+	// attached /openshell turn): it is delivered without an export.
+	AnswerOnly bool
+	Text       string
+	Tokens     int
+	CostUSD    float64 // real $ cost when the leg reports it (claude -p); 0 for subscription legs with no per-call price
 	// CostCommitted is Shield's reserved bill when the provider bill is
 	// incomplete, plus a strict-cap director reservation. It is not an invoice.
 	CostCommitted float64

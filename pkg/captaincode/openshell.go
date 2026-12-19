@@ -1660,6 +1660,16 @@ func (ws Workspace) RunOpenShell(ctx context.Context, task string) (Result, erro
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, workerTimeout())
 	defer stop()
+	if OpenShellAttached() {
+		// The runner below gives each worker's Shield its share of a strict
+		// cap and checks the share it enforced. The gateway's Shield is already
+		// running with whatever cap it was started with, and attached.py can
+		// neither set it nor check it, so it could spend past the task's cap.
+		if cost := OpenShellCostLimit(ctx); cost > 0 {
+			return openShellRefused(fmt.Errorf("openshell: attached mode cannot enforce a strict dollar cap ($%g): the gateway's Shield is not given the task's share; unset CAPTAIN_STRICT or run without CAPTAIN_OPENSHELL_ATTACH", cost))
+		}
+		return runAttachedOpenShell(ctx, task, ws.Steer)
+	}
 	runner, team, err := openShellConfig(ctx, ws.Dir, task)
 	if err != nil {
 		return openShellRefused(err)
