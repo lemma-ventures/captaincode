@@ -224,7 +224,9 @@ function View(props: { api: TuiPluginApi }) {
         const kinds = (h.findings ?? []).map((f) => f.kind)
         const why = kinds.includes("inbox closed")
           ? "this folder's inbox is closed, so every sent prompt waits for you"
-          : `possible prompt injection (${kinds.join(", ")})`
+          : kinds.includes("screening unavailable")
+            ? "no screening model answered, so the message is still on hold"
+            : `possible prompt injection (${kinds.join(", ")})`
         props.api.ui.toast({ title: "captain inbox held a message", message: `from ${h.origin || "an unnamed sender"}: ${why}. Click inbox in the sidebar to review.`, variant: "warning", duration: 15000 } as any)
       }
       for (const it of j.items ?? []) {

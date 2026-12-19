@@ -1353,8 +1353,17 @@ model families reads every sent prompt the patterns pass or flag before it
 is delivered, and holds it when any judge calls it an injection, when a
 judge fails its known-answer check, or when no judge answers (fail-closed);
 `0` delivers without it and marks each message "not screened by a model".
-`CAPTAIN_INBOX_JUDGE_LEG` picks the first judge (default: the compaction
-leg), `CAPTAIN_INBOX_JUDGE_LEGS` (comma-separated) the whole panel.
+By default Captain screens messages through Ollama on this machine using
+`gpt-oss:20b` and `qwen3.6:35b-a3b-nvfp4`. Install those models or set
+`CAPTAIN_INBOX_JUDGE_LOCAL` to one or more installed tags separated by commas.
+Captain screens one message at a time, runs its judges together and retries
+a failed local call once. If no judge answers, inspect `captain inbox` and
+check that the configured models are available at `CAPTAIN_LOCAL_URL`.
+The local panel never falls back to a hosted provider.
+To opt into hosted screening, leave the local list unset and explicitly set
+`CAPTAIN_INBOX_JUDGE_LEG` (first judge) or `CAPTAIN_INBOX_JUDGE_LEGS`
+(comma-separated panel). An explicit local list takes precedence.
+
 `CAPTAIN_SENT_JAIL` (default on): a sent turn's shell commands run in the OS
 sandbox, with no network, writes in the workspace only and no credentials,
 and they are refused where no sandbox exists. `0` runs them unjailed; the

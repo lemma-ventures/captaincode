@@ -503,6 +503,9 @@ type brain struct {
 	// The text is the brief. waits is true when nothing is left to build
 	// without the user. The function makes no model call.
 	roundBrief func(dir string) (text string, waits bool, reason string)
+
+	// Local panels share one model server per brain.
+	localPanelMu sync.Mutex
 	// judgeFn stubs the injection judge in tests (brain_inbox.go).
 	judgeFn func(leg captaincode.Leg, message string) (captaincode.JudgeVerdict, bool)
 	// sessionDirFn reads an opencode session's folder (brain_sentgate.go);
