@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -107,6 +108,9 @@ type geminiEvent struct {
 	Response   string          `json:"response"`
 	Stats      struct {
 		Models map[string]struct {
+			API struct {
+				TotalRequests int `json:"totalRequests"`
+			} `json:"api"`
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
 			TotalTokens  int `json:"total_tokens"`
@@ -185,14 +189,17 @@ func classifyGeminiCLIFailure(msg string) error {
 	return fmt.Errorf("gemini -p error: %s", truncateStr(msg, 300))
 }
 
-func geminiUsage(ev geminiEvent) (int, *TokenUsage, string) {
+func geminiUsage(ev geminiEvent) (int, *TokenUsage, []string) {
 	var prompt, cand, cached, thoughts, total int
-	model := ""
-	saw := false
+	var models []string
 	for name, m := range ev.Stats.Models {
-		saw = true
-		if len(ev.Stats.Models) == 1 {
-			model = name
+		// A picker entry with no requests or tokens does not establish execution.
+		active := m.API.TotalRequests > 0 || m.InputTokens+m.OutputTokens+m.Cached+m.TotalTokens > 0
+		if t := m.Tokens; t != nil {
+			active = active || t.Prompt+t.Candidates+t.Cached+t.Thoughts+t.Total > 0
+		}
+		if active || len(ev.Stats.Models) == 1 {
+			models = append(models, name)
 		}
 		if m.Tokens == nil {
 			prompt += m.InputTokens
@@ -207,14 +214,15 @@ func geminiUsage(ev geminiEvent) (int, *TokenUsage, string) {
 		thoughts += m.Tokens.Thoughts
 		total += m.Tokens.Total
 	}
-	if !saw {
-		return 0, nil, ""
+	if len(ev.Stats.Models) == 0 {
+		return 0, nil, nil
 	}
 	if total == 0 {
 		total = prompt + cand + cached + thoughts
 	}
+	slices.Sort(models)
 	in, out := prompt, cand
-	return total, &TokenUsage{Input: &in, Output: &out, CacheRead: &cached, Source: "gemini-cli", Scope: "run"}, model
+	return total, &TokenUsage{Input: &in, Output: &out, CacheRead: &cached, Source: "gemini-cli", Scope: "run"}, models
 }
 
 func steerTaskOf(steer *Steer) string {
@@ -285,6 +293,7 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 	var firstOutput *int64
 	tokens := 0
 	model := ""
+	var substituted string
 	session := ""
 	defer func() {
 		result.TokenUsage, result.FirstOutputMs = detail, firstOutput
@@ -354,8 +363,11 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 			if usage != nil {
 				detail = usage
 			}
-			if used != "" {
-				model = used
+			if len(used) == 1 {
+				model = used[0]
+			}
+			if target != nil && len(used) > 0 && (len(used) != 1 || used[0] != target.Model) {
+				substituted = strings.Join(used, ", ")
 			}
 			if acc.Len() == 0 && ev.Response != "" {
 				acc.WriteString(ev.Response)
@@ -396,6 +408,9 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 			return Result{}, classifyGeminiCLIFailure(failed)
 		}
 		return Result{}, fmt.Errorf("gemini -p: %w", waitErr)
+	}
+	if substituted != "" {
+		model = substituted
 	}
 	if target != nil && model != "" && model != target.Model {
 		return Result{}, fmt.Errorf("Gemini CLI reported %s for /max, which requested %s", model, target.Model)

@@ -17,13 +17,15 @@ func TestStripJSONC(t *testing.T) {
   "url": "https://example.com/path", /* block
   comment */
   "slash_in_string": "a // not a comment",
-  "list": [1, 2, 3,],
+  "arg": "--marker=,} quote=\" ,]",
+  "list": [1, 2, 3, /* last */ ],
   "obj": {"a": 1,},
 }`)
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(StripJSONC(src), &out))
 	assert.Equal(t, "https://example.com/path", out["url"])
 	assert.Equal(t, "a // not a comment", out["slash_in_string"])
+	assert.Equal(t, `--marker=,} quote=" ,]`, out["arg"])
 	assert.Len(t, out["list"], 3)
 }
 

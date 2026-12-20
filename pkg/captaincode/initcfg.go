@@ -20,6 +20,7 @@ package captaincode
 // hand-added `"*": "allow"` there silently re-allowed .env reads.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -440,25 +441,16 @@ func StripJSONC(src []byte) []byte {
 				i++
 			}
 			i++ // skip the trailing '/'
+		case c == '}' || c == ']':
+			if tail := bytes.TrimRight(out, " \t\n\r"); len(tail) > 0 && tail[len(tail)-1] == ',' {
+				tail[len(tail)-1] = ' '
+			}
+			out = append(out, c)
 		default:
 			out = append(out, c)
 		}
 	}
-	// Trailing commas: a ',' whose next non-whitespace is '}' or ']'.
-	var clean []byte
-	for i := 0; i < len(out); i++ {
-		if out[i] == ',' {
-			j := i + 1
-			for j < len(out) && (out[j] == ' ' || out[j] == '\t' || out[j] == '\n' || out[j] == '\r') {
-				j++
-			}
-			if j < len(out) && (out[j] == '}' || out[j] == ']') {
-				continue
-			}
-		}
-		clean = append(clean, out[i])
-	}
-	return clean
+	return out
 }
 
 func configHome() string {

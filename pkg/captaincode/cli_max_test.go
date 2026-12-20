@@ -22,6 +22,25 @@ func TestMaxCLINamedForms(t *testing.T) {
 	}
 }
 
+func TestMaxCLIWithOtherModifiers(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		leg  Leg
+		task string
+	}{
+		{"/noslop /max /claude-cli draft", LegClaude, "/noslop draft"},
+		{"/grok-cli /quality /max draft", LegGrokCLI, "/quality draft"},
+		{"/noslop /max /grok-cli", LegGrokCLI, ""},
+	} {
+		for _, input := range []string{tc.raw, HoistLeading(CanonicalLegWords(tc.raw))} {
+			leg, task, ok := MaxCLITask(input)
+			require.True(t, ok, input)
+			require.Equal(t, tc.leg, leg)
+			require.Equal(t, tc.task, task)
+		}
+	}
+}
+
 func TestHighestCLICatalogs(t *testing.T) {
 	t.Run("Claude", func(t *testing.T) {
 		fakeBin(t, "claude", `#!/bin/sh
@@ -130,7 +149,7 @@ func TestMaxCLIGeminiStreamsNativeReply(t *testing.T) {
 	fakeBin(t, "gemini", `#!/bin/sh
 echo '{"type":"init","model":"gemini-4-carbon"}'
 echo '{"type":"message","role":"assistant","content":"ready","delta":true}'
-echo '{"type":"result","status":"success","stats":{"models":{"gemini-4-carbon":{"total_tokens":6,"input_tokens":4,"output_tokens":2}}}}'
+echo '{"type":"result","status":"success","stats":{"models":{"gemini-4-carbon":{"total_tokens":6,"input_tokens":4,"output_tokens":2},"unused":{}}}}'
 `)
 	sel := CLISelection{LegGeminiCLI, ModelTarget{"gemini-4-carbon", "HIGH"}}
 	ws := Workspace{Dir: t.TempDir(), MaxTarget: &sel}
@@ -155,4 +174,16 @@ echo '{"type":"result","status":"success","stats":{"models":{"gemini-3.5-flash":
 	require.ErrorContains(t, err, "reported gemini-3.5-flash")
 	require.Equal(t, sel.ModelTarget, res.RequestedTarget)
 	require.Equal(t, "gemini-3.5-flash", res.Model)
+}
+
+func TestMaxCLIGeminiRejectsMixedModelUsage(t *testing.T) {
+	t.Setenv("GEMINI_CLI_HOME", t.TempDir())
+	fakeBin(t, "gemini", `#!/bin/sh
+echo '{"type":"init","model":"gemini-4-carbon"}'
+echo '{"type":"result","stats":{"models":{"gemini-4-carbon":{"tokens":{"candidates":3}},"flash":{"api":{"totalRequests":1}},"unused":{}}}}'
+`)
+	target := ModelTarget{geminiCarbonModel, "HIGH"}
+	res, err := runGeminiCLIStream(t.TempDir(), "task", 0, 0, nil, nil, nil, &target)
+	require.ErrorContains(t, err, "reported flash, gemini-4-carbon")
+	require.Equal(t, "flash, gemini-4-carbon", res.Model)
 }

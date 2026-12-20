@@ -286,6 +286,8 @@ func MaxCLITask(raw string) (Leg, string, bool) {
 	rest := strings.TrimSpace(raw)
 	leg := LegCodexCLI
 	found, named := false, false
+	var modifiers []string
+scan:
 	for strings.HasPrefix(rest, "/") {
 		i := strings.IndexAny(rest, " \t\r\n:")
 		if i < 0 {
@@ -296,13 +298,20 @@ func MaxCLITask(raw string) (Leg, string, bool) {
 		case "max", "highest":
 			found = true
 		default:
+			if modifierWordRe.FindString(rest[:i]) == rest[:i] && word != "frontier" {
+				modifiers = append(modifiers, rest[:i])
+				break
+			}
 			l, ok := ResolveLegWord(word)
 			if !ok || named {
-				return leg, rest, found
+				break scan
 			}
 			leg, named = l, true
 		}
 		rest = strings.TrimLeft(rest[i:], " \t\r\n:")
+	}
+	if rest != "" && len(modifiers) != 0 {
+		rest = strings.Join(modifiers, " ") + " " + rest
 	}
 	return leg, rest, found
 }

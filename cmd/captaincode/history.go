@@ -67,6 +67,9 @@ func workerHistory(r runRecord, res captaincode.Result) runRecord {
 	if res.Model != "" {
 		r.ReportedModel = res.Model
 	}
+	if r.RequestedModel != "" || r.ReportedModel != "" {
+		r.Label = runShown(r)
+	}
 	return r
 }
 
