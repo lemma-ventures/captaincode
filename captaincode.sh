@@ -227,7 +227,8 @@ reap_workers() {
   local bpid child cmd
   for bpid in $(pgrep -f "captain brain" 2>/dev/null); do
     for child in $(pgrep -P "$bpid" 2>/dev/null); do
-      cmd=$(ps -o command= -p "$child" 2>/dev/null)
+      # A short-lived child may exit between pgrep and ps.
+      cmd=$(ps -o command= -p "$child" 2>/dev/null) || continue
       case "$cmd" in
         "claude -p"*|*"/claude -p"*|"codex exec"*|*"/codex exec"*|*"cursor-agent"*)
           echo "  ending worker $child left by the brain: ${cmd:0:60}"

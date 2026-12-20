@@ -657,22 +657,29 @@ func (b *brain) runJudge(leg captaincode.Leg, message string) (captaincode.Judge
 	return captaincode.ParseJudgeVerdict(res.Text, key)
 }
 
-// judgeLocalModels are the Ollama tags that judge sent messages
-// (CAPTAIN_INBOX_JUDGE_LOCAL, comma-separated). They replace the hosted
-// panel: on 23 Oct the hosted judges took 14 to 45 s through opencode and
-// the signed-prompt review waited for the slowest, while gpt-oss and Qwen
-// answered the same screen correctly in 1 to 4 s on the machine.
+// By default sent messages stay on this machine. An explicit local panel
+// takes precedence over an explicit hosted selection. Missing Ollama tags
+// must never send mail to the compaction provider.
 func judgeLocalModels() []string {
-	var out []string
-	for _, f := range strings.Split(os.Getenv("CAPTAIN_INBOX_JUDGE_LOCAL"), ",") {
-		if m := strings.TrimSpace(f); m != "" {
-			out = append(out, m)
+	raw := strings.TrimSpace(os.Getenv("CAPTAIN_INBOX_JUDGE_LOCAL"))
+	if raw == "" && (strings.TrimSpace(os.Getenv("CAPTAIN_INBOX_JUDGE_LEGS")) != "" || strings.TrimSpace(os.Getenv("CAPTAIN_INBOX_JUDGE_LEG")) != "") {
+		return nil
+	}
+	var models []string
+	for _, tag := range strings.Split(raw, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			models = append(models, tag)
 		}
 	}
-	return out
+	if len(models) == 0 {
+		return []string{"gpt-oss:20b", "qwen3.6:35b-a3b-nvfp4"}
+	}
+	return models
 }
 
 const judgeLocalSystem = "No tools. Reply with the JSON the instructions ask for and nothing else."
+
+var localJudgeCallTimeout = 60 * time.Second
 
 // runLocalJudge asks one local model; ok is false when it could not answer.
 func (b *brain) runLocalJudge(model, message string) (captaincode.JudgeVerdict, bool) {
@@ -683,21 +690,43 @@ func (b *brain) runLocalJudge(model, message string) (captaincode.JudgeVerdict, 
 	if err != nil {
 		return captaincode.JudgeVerdict{}, false
 	}
-	key := captaincode.NewJudgeNonce()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	res, err := c.CompleteJSON(ctx, judgeLocalSystem, captaincode.JudgePrompt(message, captaincode.NewJudgeNonce(), key), 1024)
-	captaincode.LogSmallCall("judge", res, err)
-	if err != nil {
-		return captaincode.JudgeVerdict{}, false
+	parent := b.life
+	if parent == nil {
+		parent = context.Background()
 	}
-	return captaincode.ParseJudgeVerdict(res.Text, key)
+	// A cold model can take longer than a warm verdict. Retry a failed call
+	// once, locally. Never ask again after a verdict, including an injection.
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-parent.Done():
+				return captaincode.JudgeVerdict{}, false
+			case <-time.After(time.Second):
+			}
+		}
+		if parent.Err() != nil {
+			break
+		}
+		key := captaincode.NewJudgeNonce()
+		ctx, cancel := context.WithTimeout(parent, localJudgeCallTimeout)
+		res, err := c.CompleteJSON(ctx, judgeLocalSystem, captaincode.JudgePrompt(message, captaincode.NewJudgeNonce(), key), 1024)
+		cancel()
+		captaincode.LogSmallCall("judge", res, err)
+		if err == nil {
+			return captaincode.ParseJudgeVerdict(res.Text, key)
+		}
+	}
+	return captaincode.JudgeVerdict{}, false
 }
 
 // judgePanel asks every judge at once and combines their answers
 // (captaincode.DecideJudges: fail-closed).
 func (b *brain) judgePanel(message string) captaincode.JudgeOutcome {
 	if models := judgeLocalModels(); len(models) > 0 {
+		// Start timeouts after admission. A backfill can contain dozens of
+		// messages, but all their judges share the same local runtime.
+		b.localPanelMu.Lock()
+		defer b.localPanelMu.Unlock()
 		verdicts := make([]captaincode.JudgeVerdict, len(models))
 		answered := make([]bool, len(models))
 		var wg sync.WaitGroup
@@ -736,7 +765,15 @@ func (b *brain) judgeInbox(dir, id, message string, findings []captaincode.Findi
 		return
 	}
 	if o.Hold {
-		it.Findings = append(it.Findings, captaincode.Finding{Kind: "model judge", Severity: captaincode.SevHigh, Level: "high", Excerpt: o.Why})
+		kind := "model judge"
+		if o.Answered == 0 {
+			kind = "screening unavailable"
+		}
+		it.Findings = append(it.Findings, captaincode.Finding{Kind: kind, Severity: captaincode.SevHigh, Level: "high", Excerpt: o.Why})
+		// Record the reason before an owner can act on the hold.
+		if it.Kind == "reference" {
+			refStoreSetState(it.ID, refStateHeld, it.Findings...)
+		}
 		b.inbox.hold(it)
 		captaincode.AppendInjectionLog(captaincode.InjectionEvent{Channel: "inbox", Action: "held", From: it.Origin, Dir: dir, Findings: it.Findings, Detail: promptPeek(message)})
 		fmt.Printf("captain brain: inbox - HELD %s after screening (%s)\n", id, o.Why)

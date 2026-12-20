@@ -247,6 +247,7 @@ func TestInboxJudgeDecidesQuotedPatterns(t *testing.T) {
 	assert.Empty(t, b.inbox.take(dir, ""))
 	require.Len(t, b.inbox.heldFor(dir), 1)
 	assert.Contains(t, captaincode.FindingsLine(b.inbox.heldFor(dir)[0].Findings), "no injection judge could answer")
+	assert.Equal(t, "screening unavailable", b.inbox.heldFor(dir)[0].Findings[0].Kind)
 
 	// No judge answer at all: held unscreened, whatever the patterns said.
 	id = sentID(t, sendTo(b, dir, "rebase on main please"))
@@ -258,6 +259,7 @@ func TestInboxJudgeDecidesQuotedPatterns(t *testing.T) {
 // The panel: an attacker has to fool every judge that answers, and keep each
 // one on its own instructions.
 func TestInboxJudgePanel(t *testing.T) {
+	t.Setenv("CAPTAIN_INBOX_JUDGE_LOCAL", "")
 	t.Setenv("CAPTAIN_INBOX_JUDGE", "1")
 	t.Setenv("CAPTAIN_INBOX_JUDGE_LEGS", "gemini,deepseek")
 	cases := []struct {
