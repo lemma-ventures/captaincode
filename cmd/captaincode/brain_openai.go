@@ -212,7 +212,7 @@ func messageText(raw json.RawMessage) string {
 // list silently lagged the roster - deepseek/gemini/kimi were missing, so
 // "/gemini do X" reached the worker with its prefix (found 2026-09-09).
 var captainDirective = regexp.MustCompile(`(?i)^\s*/(` +
-	strings.Join(longestFirst(append(append([]string{"quality", "q", "best", "speed", "fast", "save", "cheap", "team", "frontier", "btw", "interrupt", "noslop", "fable"}, captaincode.PoolWords...), legIDs()...)), "|") +
+	strings.Join(longestFirst(append(append([]string{"quality", "q", "best", "speed", "fast", "save", "cheap", "team", "frontier", "btw", "interrupt", "noslop", "fable", "max", "highest"}, captaincode.PoolWords...), legIDs()...)), "|") +
 	`)\b[\s:]+`)
 
 // longestFirst orders alternation so a hyphenated name (codex-cli) is tried
@@ -601,6 +601,32 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Resolve the command before prompt stripping or auto-routing. A bare
+	// query reads the selected CLI catalog without dispatching a worker.
+	if !isTitleTurn(req.Messages) {
+		if leg, task, ok := captaincode.MaxCLITask(lastUserRaw(req.Messages)); ok {
+			target, err := captaincode.HighestCLI(r.Context(), leg, req.ws.Dir)
+			if err != nil && task != "" {
+				if errors.Is(err, captaincode.ErrLoginNeeded) {
+					req.outcome.needLogin(err)
+				}
+				writeErr(w, http.StatusUnprocessableEntity, "/max: "+err.Error())
+				return
+			}
+			if err != nil || task == "" {
+				emit, _, finish := newCompletionWriter(w, req, "captain")
+				if err != nil {
+					emit("/max: " + err.Error())
+				} else {
+					emit(fmt.Sprintf("%s · %s · effort %s", captaincode.CLIWord(leg), target.Model, target.Effort))
+				}
+				finish()
+				return
+			}
+			req.Model = string(leg)
+			req.ws.MaxTarget = &captaincode.CLISelection{Leg: leg, ModelTarget: target}
+		}
+	}
 	prompt := promptFrom(req.Messages)
 	if prompt == "" {
 		writeErr(w, 400, "no message content")
@@ -686,6 +712,9 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		req.ws.Class = tr0.Class
 		req.ws.Effort = captaincode.DecideEffort(prefer, tr0.Class, captaincode.Leg(req.Model), tr0.Irreversible, 1)
+		if req.ws.MaxTarget != nil {
+			req.ws.Effort = captaincode.EffortMax
+		}
 		// /oss and /deterministic: which legs the turn may run on (pool.go).
 		req.ws.Pool = captaincode.MidPromptPool(lastUserRaw(req.Messages))
 		// /noslop and the other skill words, read as typed for the same reason.
@@ -852,7 +881,7 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	// A route-time workflow (named sequence) outranks both the team plan and a
 	// solo fallback: the user specified the order, so run it.
-	if workflowEnabled() {
+	if workflowEnabled() && req.ws.MaxTarget == nil {
 		if task := lastUserTurn(prompt); b.hasWorkflowForTask(task) {
 			if wf, ok := b.takeWorkflowForTask(task); ok {
 				fmt.Printf("captain brain: executing route-time workflow %s (named sequence)\n", wf.Key())
@@ -868,7 +897,7 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// the wrapper with it - so a 3-reviewer team the user asked for silently ran
 	// solo on grok (live 2026-07-30, 57.7s plan vs a 45s budget). The plan is
 	// cached by task text; if one is waiting, execute it.
-	if teamEnabled() && req.Model != "team" && !titleReq {
+	if teamEnabled() && req.ws.MaxTarget == nil && req.Model != "team" && !titleReq {
 		if task := lastUserTurn(prompt); b.hasTeamPlan(task) {
 			fmt.Printf("captain brain: recovered cached team plan for %q (wrapper was called with %s - route budget likely expired)\n", promptPeek(task), req.Model)
 			b.teamChat(w, req, prompt)
@@ -914,6 +943,9 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// showed its answer (2026-10-03). A retry comes from the same folder.
 
 	dedupeKey := req.ws.Dir + "\x00" + string(leg) + "\x00" + lastUserTurn(prompt)
+	if t := req.ws.MaxTarget; t != nil {
+		dedupeKey += "\x00" + t.Model + "\x00" + t.Effort
+	}
 	// A /repeat iteration is real work: attaching it to the previous
 	// iteration's cached answer would make the whole thread a no-op.
 	internal := r.Context().Value(noDedupeKey{}) != nil
@@ -954,7 +986,7 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// saw. A /repeat round is not that resend: every round shares the task
 	// text, and serving the orphan would skip the round. The in-memory
 	// dedupe above already skips internal turns for the same reason.
-	if !req.internal {
+	if !req.internal && req.ws.MaxTarget == nil {
 		if orphan, ok := findAbandonedAnswer(req.ws.Dir, lastUserTurn(prompt)); ok {
 			fmt.Printf("captain brain: serving preserved answer %s (previous request abandoned mid-run)\n", orphan.ID)
 			emit, _, finish := newCompletionWriter(w, req, string(leg))
@@ -1035,8 +1067,8 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			b.onWorkerError(leg, err, res)
 			b.recordSolo(dedupeKey, captaincode.Result{}, err)
 			if !titleReq { // a session title is housekeeping, not work
-				recordRunHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
-					Task: lastUserTurn(prompt), Output: res.Text, Error: err.Error(), DurationMs: elapsed.Milliseconds(), Logs: logPaths(res)})
+				recordRunHistory(workerHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
+					Task: lastUserTurn(prompt), Output: res.Text, Error: err.Error(), DurationMs: elapsed.Milliseconds(), Logs: logPaths(res)}, res))
 			}
 			fmt.Printf("captain brain: %s wrapper error in %s - %v\n", leg, elapsed.Round(time.Millisecond), err)
 			b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: string(leg), Model: string(leg), Text: "error: " + err.Error(), Ms: elapsed.Milliseconds()})
@@ -1045,12 +1077,12 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		b.recordSolo(dedupeKey, res, nil)
 		if !titleReq { // a session title is housekeeping, not work
-			recordRunHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
+			recordRunHistory(workerHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
 				Task: lastUserTurn(prompt), Dir: req.ws.Dir, Output: res.Text, DurationMs: elapsed.Milliseconds(),
-				Abandoned: r.Context().Err() != nil && !res.Partial, Logs: logPaths(res)})
+				Abandoned: r.Context().Err() != nil && !res.Partial, Logs: logPaths(res)}, res))
 		}
 		fmt.Printf("captain brain: %s wrapper done in %s (%d chars)\n", leg, elapsed.Round(time.Millisecond), len(res.Text))
-		b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: string(leg), Model: captaincode.ModelIDAt(leg, req.ws.Effort), Text: promptPeek(res.Text), Ms: elapsed.Milliseconds()})
+		b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: string(leg), Model: workerModel(captaincode.ModelIDAt(leg, req.ws.Effort), res), Text: promptPeek(res.Text), Ms: elapsed.Milliseconds()})
 		if !titleReq { // …and must not teach the router anything
 			go b.recordRunAt(leg, prompt, res, req.ws, taskID, escAttempts(esc), escFrom(esc, leg), "", stocked...) // learning loop: off the response path
 		}
@@ -1196,8 +1228,8 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		b.onWorkerError(leg, err, res)
 		b.recordSolo(dedupeKey, captaincode.Result{}, err)
 		if !titleReq { // a session title is housekeeping, not work
-			recordRunHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
-				Task: lastUserTurn(prompt), Output: res.Text, Error: err.Error(), DurationMs: elapsed.Milliseconds(), Logs: logPaths(res)})
+			recordRunHistory(workerHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
+				Task: lastUserTurn(prompt), Output: res.Text, Error: err.Error(), DurationMs: elapsed.Milliseconds(), Logs: logPaths(res)}, res))
 		}
 		fmt.Printf("captain brain: %s wrapper error in %s - %v\n", leg, elapsed.Round(time.Millisecond), err)
 		b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: string(leg), Model: string(leg), Text: "error: " + err.Error(), Ms: elapsed.Milliseconds()})
@@ -1216,12 +1248,12 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	b.recordSolo(dedupeKey, res, nil)
 	if !titleReq { // a session title is housekeeping, not work
-		recordRunHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
+		recordRunHistory(workerHistory(runRecord{Kind: "solo", Model: model, Legs: []string{string(leg)},
 			Task: lastUserTurn(prompt), Dir: req.ws.Dir, Output: res.Text, DurationMs: elapsed.Milliseconds(),
-			Abandoned: r.Context().Err() != nil && !res.Partial, Logs: logPaths(res)})
+			Abandoned: r.Context().Err() != nil && !res.Partial, Logs: logPaths(res)}, res))
 	}
 	fmt.Printf("captain brain: %s wrapper done in %s (%d chars, streamed)\n", leg, elapsed.Round(time.Millisecond), len(res.Text))
-	b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: string(leg), Model: captaincode.ModelIDAt(leg, req.ws.Effort), Text: promptPeek(res.Text), Ms: elapsed.Milliseconds()})
+	b.pushActivity(activity{Dir: req.ws.Dir, Kind: "done", Leg: string(leg), Model: workerModel(captaincode.ModelIDAt(leg, req.ws.Effort), res), Text: promptPeek(res.Text), Ms: elapsed.Milliseconds()})
 	if !titleReq { // …and must not teach the router anything
 		go b.recordRunAt(leg, prompt, res, req.ws, taskID, escAttempts(esc), escFrom(esc, leg), "", stocked...) // learning loop: off the response path
 	}

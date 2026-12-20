@@ -53,20 +53,27 @@ func ergoCLIEnv(base []string, task, steerTask string) []string {
 	return dropOpenRouterEnv(append(env, WorkerGuardEnv(task)...))
 }
 
-// ergoCLICmdArgs builds one headless Kiro CLI invocation pinned to Ergo.
+// ergoCLICmdArgs builds one headless Kiro CLI invocation. Ordinary runs use the Ergo model.
 // The prompt goes on stdin, not argv: a task that starts with "-" must not
 // become a flag, and Kiro reads a piped stdin when no positional is set.
 // A typed turn trusts tools for the session. A sent turn does not: Kiro
 // denies a tool that still needs approval instead of waiting. The process
 // working directory is the workspace. Kiro's headless page lists no --cwd.
-func ergoCLICmdArgs(task string) []string {
+func ergoCLICmdArgs(task string, target *ModelTarget) []string {
+	model := ergoCLIModel()
+	effort := strings.TrimSpace(os.Getenv("CAPTAIN_ERGO_EFFORT"))
+	if target != nil {
+		model = target.Model
+		effort = target.Effort
+	}
+
 	args := []string{
 		"chat", "--v3", "--no-interactive",
 		"--output-format", "stream-json",
-		"--model", ergoCLIModel(),
+		"--model", model,
 	}
-	if e := strings.TrimSpace(os.Getenv("CAPTAIN_ERGO_EFFORT")); e != "" {
-		args = append(args, "--effort", e)
+	if effort != "" {
+		args = append(args, "--effort", effort)
 	}
 	if !IsSentTurn(task) {
 		args = append(args, "--trust-all-tools")
@@ -206,7 +213,7 @@ func ergoTokens(in, out *int) (int, *TokenUsage) {
 }
 
 // runErgoCLIStream runs one task through Kiro CLI on Amazon Ergo.
-func runErgoCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer) (result Result, runErr error) {
+func runErgoCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer, target *ModelTarget) (result Result, runErr error) {
 	if IsReadOnlyTurn(task) {
 		return Result{}, fmt.Errorf("ergo cli does not enforce the remote read-only tool policy")
 	}
@@ -221,7 +228,7 @@ func runErgoCLIStream(dir, task string, base, ceil time.Duration, onDelta, onSta
 	}
 	ctx, stopped, detachStop := interruptible(ctx, steer, LegErgo)
 	defer detachStop()
-	cmd := exec.CommandContext(ctx, ergoBin(), ergoCLICmdArgs(task)...)
+	cmd := exec.CommandContext(ctx, ergoBin(), ergoCLICmdArgs(task, target)...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(task)
 	cmd.Env = ergoCLIEnv(os.Environ(), task, steerTaskOf(steer))

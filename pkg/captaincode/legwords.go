@@ -51,6 +51,9 @@ func RouteWord(l Leg) string {
 // RouteWords maps every route word to its leg, active task-serving legs only.
 func RouteWords() map[string]Leg {
 	out := map[string]Leg{}
+	if KnownLeg(LegErgo) {
+		out["kiro-cli"] = LegErgo
+	}
 	for _, l := range AllLegs {
 		w := RouteWord(l)
 		if w == "" || KnownLeg(Leg(w)) {

@@ -16,6 +16,7 @@ func TestTierOfFollowsEffort(t *testing.T) {
 }
 
 func TestEveryLegResolvesThreeTiers(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
 	// The operator's own pins (CAPTAIN_GLM_MODEL, …) are read at init; the
 	// table is the compiled one.
 	rebuild := func() { resetRegistry(); applyRegistry() }
@@ -65,6 +66,7 @@ func TestTierEnvPinsAndCheapSwitch(t *testing.T) {
 }
 
 func TestClaudeAndCodexCLIArgsCarryTheTier(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
 	args := codexCLICmdArgs("", "x", EffortLow)
 	assert.Equal(t, "gpt-6-sol", args[slices.Index(args, "-m")+1])
 	args = codexCLICmdArgs("", "x", EffortHigh)

@@ -36,22 +36,48 @@ type workerRecord struct {
 }
 
 type runRecord struct {
-	ID         string         `json:"id"`
-	At         time.Time      `json:"at"`
-	Kind       string         `json:"kind"` // solo | team | workflow | frontier
-	Model      string         `json:"model,omitempty"`
-	Legs       []string       `json:"legs,omitempty"`
-	Effort     string         `json:"effort,omitempty"` // how hard the worker thought; a frontier turn is max
-	Label      string         `json:"label,omitempty"`  // harness:model@effort, the Last Runs line
-	Task       string         `json:"task"`
-	Dir        string         `json:"dir,omitempty"` // the folder the turn ran in; a recovered answer is only served there
-	Output     string         `json:"output,omitempty"`
-	Error      string         `json:"error,omitempty"`
-	DurationMs int64          `json:"duration_ms"`
-	Abandoned  bool           `json:"abandoned,omitempty"` // produced for a client that had gone away - a resend may recover it
-	Transcript string         `json:"transcript,omitempty"`
-	Workers    []workerRecord `json:"workers,omitempty"`
-	Logs       []string       `json:"logs,omitempty"` // per-worker stream logs under ~/.captaincode/runs
+	ID             string         `json:"id"`
+	At             time.Time      `json:"at"`
+	Kind           string         `json:"kind"` // solo | team | workflow | frontier
+	Model          string         `json:"model,omitempty"`
+	RequestedModel string         `json:"requested_model,omitempty"`
+	ReportedModel  string         `json:"reported_model,omitempty"`
+	Legs           []string       `json:"legs,omitempty"`
+	Effort         string         `json:"effort,omitempty"` // how hard the worker thought; a frontier turn is max
+	Label          string         `json:"label,omitempty"`  // harness:model@effort, the Last Runs line
+	Task           string         `json:"task"`
+	Dir            string         `json:"dir,omitempty"` // the folder the turn ran in; a recovered answer is only served there
+	Output         string         `json:"output,omitempty"`
+	Error          string         `json:"error,omitempty"`
+	DurationMs     int64          `json:"duration_ms"`
+	Abandoned      bool           `json:"abandoned,omitempty"` // produced for a client that had gone away - a resend may recover it
+	Transcript     string         `json:"transcript,omitempty"`
+	Workers        []workerRecord `json:"workers,omitempty"`
+	Logs           []string       `json:"logs,omitempty"` // per-worker stream logs under ~/.captaincode/runs
+}
+
+// workerHistory records the requested model and effort alongside any model
+// identity the worker reported.
+func workerHistory(r runRecord, res captaincode.Result) runRecord {
+	r.Model = workerModel(r.Model, res)
+	if target := res.RequestedTarget; target.Model != "" {
+		r.Effort = target.Effort
+		r.RequestedModel = target.Model
+	}
+	if res.Model != "" {
+		r.ReportedModel = res.Model
+	}
+	return r
+}
+
+func workerModel(fallback string, res captaincode.Result) string {
+	if res.Model != "" {
+		return res.Model
+	}
+	if res.RequestedTarget.Model != "" {
+		return res.RequestedTarget.Model
+	}
+	return fallback
 }
 
 // logPaths lists the worker log a result carries (nil when none).

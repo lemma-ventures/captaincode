@@ -66,25 +66,13 @@ func codexCLICmdArgs(dir, task string, effort Effort) []string {
 // leg's model (codexLegModel). codex-cli keeps its effort rule below; codex
 // and luna pass the request's effort, or leave codex's own default.
 func codexCLICmdArgsLeg(leg Leg, dir, task string, effort Effort) []string {
-	model := codexLegModel(leg, effort)
-	var flag string
-	if leg == LegCodexCLI {
-		// The request's effort (effort.go), xhigh when none was decided - the
-		// leg is frontier-class and used to run at xhigh always; a pinned
-		// CAPTAIN_CODEX_CLI_EFFORT still wins.
-		flag = strings.TrimSpace(os.Getenv("CAPTAIN_CODEX_CLI_EFFORT"))
-		if flag == "" {
-			flag = "xhigh"
-			if effort != "" {
-				flag = effort.CodexFlag()
-			}
-		}
-	} else if effort != "" {
-		flag = effort.CodexFlag()
-	}
-	args := []string{"exec", "--json", "--skip-git-repo-check", "-m", model}
-	if flag != "" {
-		args = append(args, "-c", "model_reasoning_effort="+flag)
+	return codexExecArgs(dir, task, CodexSettings(leg, effort))
+}
+
+func codexExecArgs(dir, task string, target CodexTarget) []string {
+	args := []string{"exec", "--json", "--skip-git-repo-check", "-m", target.Model}
+	if target.Effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+target.Effort)
 	}
 	if dir != "" {
 		args = append(args, "-C", dir)
@@ -260,9 +248,14 @@ func runCodexCLIStream(dir, task string, base, ceil time.Duration, onDelta, onSt
 // runCodexCLIStreamLeg runs one codex exec turn for a Codex CLI leg (codex-cli,
 // codex, luna): one login, the leg's own model and error attribution.
 func runCodexCLIStreamLeg(leg Leg, dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), effort Effort, steer *Steer) (result Result, runErr error) {
+	return runCodexTarget(leg, dir, task, base, ceil, onDelta, onStatus, CodexSettings(leg, effort), steer)
+}
+
+func runCodexTarget(leg Leg, dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), target CodexTarget, steer *Steer) (result Result, runErr error) {
+	defer func() { result.RequestedTarget = target }()
 	if CodexAppServerRequested() {
 		if err := CheckCodexAppServer(); err == nil {
-			return runCodexAppServerStreamLeg(leg, dir, task, base, ceil, onDelta, onStatus, effort, steer)
+			return runCodexAppServerStreamLeg(leg, dir, task, base, ceil, onDelta, onStatus, target, steer)
 		} else if onStatus != nil {
 			onStatus("codex app-server unavailable (" + truncateStr(err.Error(), 240) + "); using exec")
 		}
@@ -281,7 +274,7 @@ func runCodexCLIStreamLeg(leg Leg, dir, task string, base, ceil time.Duration, o
 	}
 	ctx, stopped, detachStop := interruptible(ctx, steer, leg) // /interrupt keeps what streamed
 	defer detachStop()
-	cmd := exec.CommandContext(ctx, "codex", codexCLICmdArgsLeg(leg, dir, task, effort)...)
+	cmd := exec.CommandContext(ctx, "codex", codexExecArgs(dir, task, target)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), GateWorkerEnv(leg, task, steer.Task())...), WorkerGuardEnv(task)...) // workerguard.go
 	var stderr strings.Builder

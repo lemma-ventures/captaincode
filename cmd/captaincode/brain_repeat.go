@@ -1660,6 +1660,9 @@ func (d *discardWriter) Write(p []byte) (int, error) {
 // read further down by each path (teamPrefer), so only the MODEL is resolved
 // here.
 func modelForTask(task, fallback string) string {
+	if leg, _, ok := captaincode.MaxCLITask(task); ok {
+		return string(leg)
+	}
 	t := strings.TrimSpace(task)
 	for {
 		m := captainDirective.FindString(t)

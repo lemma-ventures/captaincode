@@ -87,13 +87,20 @@ func grokCLIEnv(base []string, task, steerTask string) []string {
 // --always-approve for the same reason claude, codex and cursor skip their
 // prompts (a headless worker cannot answer one); a sent turn gets dontAsk
 // instead, so whatever needs approval is refused (sentpolicy.go).
-func grokCLICmdArgs(dir, task string) []string {
-	args := []string{"-p", task, "--output-format", "streaming-json", "-m", grokCLIModel()}
+func grokCLICmdArgs(dir, task string, target *ModelTarget) []string {
+	model := grokCLIModel()
+	effort := strings.TrimSpace(os.Getenv("CAPTAIN_GROK_CLI_EFFORT"))
+	if target != nil {
+		model = target.Model
+		effort = target.Effort
+	}
+
+	args := []string{"-p", task, "--output-format", "streaming-json", "-m", model}
 	if dir != "" {
 		args = append(args, "--cwd", dir)
 	}
-	if e := strings.TrimSpace(os.Getenv("CAPTAIN_GROK_CLI_EFFORT")); e != "" {
-		args = append(args, "--reasoning-effort", e)
+	if effort != "" {
+		args = append(args, "--reasoning-effort", effort)
 	}
 	if IsSentTurn(task) {
 		return append(args, "--permission-mode", "dontAsk")
@@ -103,15 +110,16 @@ func grokCLICmdArgs(dir, task string) []string {
 
 // grokEvent is one NDJSON line of streaming-json.
 type grokEvent struct {
-	Type       string          `json:"type"`
-	Data       string          `json:"data"`
-	Message    string          `json:"message"`
-	Status     string          `json:"status"`
-	Title      string          `json:"title"`
-	ToolName   string          `json:"toolName"`
-	RawInput   json.RawMessage `json:"rawInput"`
-	RawOutput  json.RawMessage `json:"rawOutput"`
-	StopReason string          `json:"stopReason"`
+	ModelUsage map[string]json.RawMessage `json:"modelUsage"`
+	Type       string                     `json:"type"`
+	Data       string                     `json:"data"`
+	Message    string                     `json:"message"`
+	Status     string                     `json:"status"`
+	Title      string                     `json:"title"`
+	ToolName   string                     `json:"toolName"`
+	RawInput   json.RawMessage            `json:"rawInput"`
+	RawOutput  json.RawMessage            `json:"rawOutput"`
+	StopReason string                     `json:"stopReason"`
 	Usage      struct {
 		Input      *int `json:"input_tokens"` // uncached only
 		Output     *int `json:"output_tokens"`
@@ -162,7 +170,7 @@ func classifyGrokCLIFailure(msg string) error {
 // a Result: text streams to onDelta and forms the answer, started tool calls
 // go to onStatus, `end` carries usage and cost, `error` is the failure. Time
 // bounds follow the CLI legs' progress contract (progressCtx), as codex exec.
-func runGrokCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer) (result Result, runErr error) {
+func runGrokCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer, target *ModelTarget) (result Result, runErr error) {
 	if IsReadOnlyTurn(task) {
 		return Result{}, fmt.Errorf("grok cli does not enforce the remote read-only tool policy")
 	}
@@ -177,7 +185,7 @@ func runGrokCLIStream(dir, task string, base, ceil time.Duration, onDelta, onSta
 	}
 	ctx, stopped, detachStop := interruptible(ctx, steer, LegGrokCLI) // /interrupt keeps what streamed
 	defer detachStop()
-	cmd := exec.CommandContext(ctx, grokBin(), grokCLICmdArgs(dir, task)...)
+	cmd := exec.CommandContext(ctx, grokBin(), grokCLICmdArgs(dir, task, target)...)
 	cmd.Dir = dir
 	cmd.Env = grokCLIEnv(os.Environ(), task, steer.Task())
 	var stderr strings.Builder
@@ -216,6 +224,8 @@ func runGrokCLIStream(dir, task string, base, ceil time.Duration, onDelta, onSta
 		result.Tokens, result.CostUSD = tokens, cost
 	}()
 	failed, haveFailed := "", false
+	reportedModel := ""
+	defer func() { result.Model = reportedModel }()
 	afterTool := false // the next text is a new message: it starts on its own paragraph
 	for sc.Scan() {
 		prog.touch()
@@ -262,6 +272,14 @@ func runGrokCLIStream(dir, task string, base, ceil time.Duration, onDelta, onSta
 				steer.RecordStep(Step{Tool: ev.ToolName, Output: string(ev.RawOutput), Failed: ev.Status == "failed"})
 			}
 		case "end":
+			// A single billed model is unambiguous. Multiple rows can come
+			// from compaction or helpers, so do not guess the main model.
+			if len(ev.ModelUsage) == 1 {
+				for id := range ev.ModelUsage {
+					reportedModel = id
+				}
+			}
+
 			tokens = 0
 			for _, n := range []*int{ev.Usage.Input, ev.Usage.Output, ev.Usage.CacheRead, ev.Usage.CacheWrite} {
 				if n != nil && *n >= 0 {

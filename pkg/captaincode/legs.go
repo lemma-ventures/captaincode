@@ -52,7 +52,8 @@ type Workspace struct {
 	// (workerguard.go).
 	MayPublish  bool
 	DirtyBefore bool
-	Effort      Effort // how hard the worker thinks on this request ("" = the transport's default); see effort.go
+	MaxTarget   *CLISelection // explicit /max request, resolved before dispatch
+	Effort      Effort        // how hard the worker thinks on this request ("" = the transport's default); see effort.go
 	// Class is the request's triage class ("" = not triaged). The claude
 	// leg reads it to pick Fable for high-complexity work at max effort
 	// (fable.go).
@@ -444,7 +445,8 @@ type Result struct {
 	// transport does not say). The name captain computes from its own
 	// configuration (ModelIDAt) is a guess: claude's `opus` alias hid which
 	// Opus ran, so its scores could not follow an upgrade (SCORING.md).
-	Model string
+	Model           string
+	RequestedTarget ModelTarget // model and effort requested for this worker
 }
 
 // ErrEmptyOutput signals the worker finished "successfully" and produced no
@@ -589,6 +591,11 @@ func codexCLIModel(effort Effort) string {
 		return m
 	}
 	if m := specs[LegCodexCLI].Model; m != "" {
+		if m == "gpt-6-astra" {
+			if model := cachedAstra6Model(); model != "" {
+				return model
+			}
+		}
 		return m
 	}
 	return "gpt-6-astra"
@@ -798,11 +805,11 @@ func (d *OpencodeDispatcher) Run(leg Leg, task string) (res Result, err error) {
 		// as a typed provider fault instead of an opaque dead end.
 		return runCodexCLIStreamLeg(leg, d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Effort, d.Steer)
 	case TransportGrokCLI:
-		return runGrokCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer)
+		return runGrokCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportGeminiCLI:
-		return runGeminiCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer)
+		return runGeminiCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportErgoCLI:
-		return runErgoCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer)
+		return runErgoCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportOpencodeShell:
 		base := d.Timeout
 		if base <= 0 {
@@ -2166,6 +2173,11 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 	if IsTitlePrompt(task) {
 		base, ceil = titleBudget()
 	}
+	var target *ModelTarget
+	if s := ws.MaxTarget; s != nil && s.Leg == leg && !IsTitlePrompt(task) {
+		target = &s.ModelTarget
+		defer func() { result.RequestedTarget = *target }()
+	}
 	switch specs[leg].Transport {
 	case TransportSystemOne:
 		// Every dispatch path is guarded before this point (Rungs, the
@@ -2176,6 +2188,10 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		// Max effort on the claude leg IS the frontier configuration (the
 		// strongest alias, --effort max): "/claude /frontier X" and a
 		// workflow stage under /frontier run exactly what /frontier runs.
+		if target != nil {
+			res, err := runClaudeStreamModel(ws.Dir, task, base, ceil, onDelta, onStatus, false, Effort(target.Effort), ws.Steer, target.Model)
+			return emptyIsFailure(leg, res, err)
+		}
 		res, err := runClaudeStreamModel(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Effort == EffortMax, ws.Effort, ws.Steer, ws.ClaudeModel)
 		return emptyIsFailure(leg, res, err)
 	case TransportCursorCLI:
@@ -2184,16 +2200,17 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		res, err := runCursorStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, cursorModel(ws.Effort))
 		return emptyIsFailure(leg, res, err)
 	case TransportCodexCLI:
-		res, err := runCodexCLIStreamLeg(leg, ws.Dir, task, base, ceil, onDelta, onStatus, ws.Effort, ws.Steer)
+		target := ws.CodexSettings(leg)
+		res, err := runCodexTarget(leg, ws.Dir, task, base, ceil, onDelta, onStatus, target, ws.Steer)
 		return emptyIsFailure(leg, res, err)
 	case TransportGrokCLI:
-		res, err := runGrokCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer)
+		res, err := runGrokCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportGeminiCLI:
-		res, err := runGeminiCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer)
+		res, err := runGeminiCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportErgoCLI:
-		res, err := runErgoCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer)
+		res, err := runErgoCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportOpencodeShell:
 		res, err := runOpenShell(ws.Dir, task, base, ceil, ws.Steer)

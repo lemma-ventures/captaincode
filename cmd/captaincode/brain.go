@@ -1713,7 +1713,7 @@ func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, pr
 	// high-complexity work at max effort. A Fable closed by a limit runs Opus.
 	claudeRun := leg == captaincode.LegClaude || leg == captaincode.LegFrontier
 	maxed := ws.Effort == captaincode.EffortMax || (leg == captaincode.LegFrontier && ws.Effort == "")
-	if !titleRun && claudeRun && ws.ClaudeModel == "" && captaincode.FableFor(ws.Class, captaincode.EffortMax) && maxed {
+	if ws.MaxTarget == nil && !titleRun && claudeRun && ws.ClaudeModel == "" && captaincode.FableFor(ws.Class, captaincode.EffortMax) && maxed {
 		ws.ClaudeModel = captaincode.FableModel()
 	}
 	if ws.ClaudeModel != "" && (!claudeRun || titleRun) {
@@ -1866,7 +1866,7 @@ func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, pr
 		b.mu.Unlock()
 		return until, cooling && time.Now().Before(until)
 	}
-	if leg == captaincode.LegFrontier || (leg == captaincode.LegClaude && ws.Effort == captaincode.EffortMax) {
+	if ws.MaxTarget == nil && (leg == captaincode.LegFrontier || (leg == captaincode.LegClaude && ws.Effort == captaincode.EffortMax)) {
 		if until, closed := frontierClosed(); closed {
 			fmt.Printf("captain brain: frontier tier window closed until %s - running claude at standard settings\n", until.Format("15:04"))
 			if onStatus != nil {
@@ -1903,7 +1903,7 @@ func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, pr
 	// it is metered on): the same turn on Opus, and Fable stays closed until
 	// the limit resets (fable.go). An account-wide window is the reroute
 	// net's, as for any claude run.
-	if ws.ClaudeModel != "" && (ranLeg == captaincode.LegClaude || ranLeg == captaincode.LegFrontier) && !titleRun && !captaincode.WorthKeeping(res, err) {
+	if ws.MaxTarget == nil && ws.ClaudeModel != "" && (ranLeg == captaincode.LegClaude || ranLeg == captaincode.LegFrontier) && !titleRun && !captaincode.WorthKeeping(res, err) {
 		var rl *captaincode.RateLimitError
 		if errors.As(err, &rl) && fableLimit(rl) && b.reserveAttempt(taskID) {
 			until := b.closeFable(rl)
@@ -1921,7 +1921,7 @@ func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, pr
 	// (spend cap, "your Fable limit"): that is the tier's to wear, and claude
 	// at standard settings is the first fallback - the same turn, one rung
 	// down, not another leg.
-	if ranLeg == captaincode.LegClaude && ws.Effort == captaincode.EffortMax && !titleRun && !captaincode.WorthKeeping(res, err) {
+	if ws.MaxTarget == nil && ranLeg == captaincode.LegClaude && ws.Effort == captaincode.EffortMax && !titleRun && !captaincode.WorthKeeping(res, err) {
 		var rl *captaincode.RateLimitError
 		if errors.As(err, &rl) && rl.Tier == "frontier" && b.reserveAttempt(taskID) {
 			b.onWorkerError(captaincode.LegFrontier, err)
@@ -1946,7 +1946,7 @@ func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, pr
 	// A leg the user named that is not logged in is not swapped for another:
 	// they asked for that leg, and only their login fixes it (loginerr.go).
 	namedLogin := ws.Named != "" && errors.Is(err, captaincode.ErrLoginNeeded)
-	for hop := 0; hop < 2 && !namedLogin && leg != captaincode.LegOpenShell && !titleRun && err != nil && isReroutable(err) && !captaincode.WorthKeeping(res, err) &&
+	for hop := 0; hop < 2 && ws.MaxTarget == nil && !namedLogin && leg != captaincode.LegOpenShell && !titleRun && err != nil && isReroutable(err) && !captaincode.WorthKeeping(res, err) &&
 		time.Since(chainStart) < captaincode.WorkerTimeout()*time.Duration(captaincode.NoTimeoutMul(prompt)); hop++ {
 		// Shared budget gate (ROADMAP M2.4): a reroute is another provider
 		// call that draws from the same root task budget. If the cap is
@@ -2342,6 +2342,10 @@ func (b *brain) recordRunAt(leg captaincode.Leg, prompt string, res captaincode.
 	}
 	// The model the worker reported beats the one configuration names
 	// (SCORING.md Phase 0): claude's `opus` alias hid Opus 5 vs 5.5.
+	if res.RequestedTarget.Model != "" {
+		ev.Model, ev.ModelResolved = res.RequestedTarget.Model, "pinned"
+		b.ledger.SetChargeModel(ev.AttemptID, ev.Model)
+	}
 	if res.Model != "" {
 		ev.Model, ev.ModelResolved = res.Model, "observed"
 		b.ledger.SetChargeModel(ev.AttemptID, res.Model)

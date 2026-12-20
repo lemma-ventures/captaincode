@@ -29,6 +29,7 @@ func TestCodexCLIIsARealFrontierLeg(t *testing.T) {
 }
 
 func TestCodexCLICmdConfigDefaults(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("CAPTAIN_CODEX_CLI_MODEL", "")
 	t.Setenv("CAPTAIN_CODEX_CLI_EFFORT", "")
 	t.Setenv("CAPTAIN_CODEX_CLI_SANDBOX", "")

@@ -100,6 +100,8 @@ func defaultCommands() map[string]any {
 		"free":          map[string]any{"description": "force the free leg (zero cost)", "template": "/free $ARGUMENTS"},
 		"team":          map[string]any{"description": "force an ensemble: director plans parallel workers", "template": "/team $ARGUMENTS"},
 		"frontier":      map[string]any{"description": "maximum effort: strongest model, strongest version, maxed thinking budget", "template": "/frontier $ARGUMENTS"},
+		"max":           map[string]any{"description": "show the strongest model and effort for a named CLI (default: Codex), or run a prompt with it", "template": "/max $ARGUMENTS"},
+		"highest":       map[string]any{"description": "alias for /max", "template": "/highest $ARGUMENTS"},
 		"init":          initCommandEntry(),
 		"captain":       map[string]any{"description": "cheat sheet; the helm: /captain director | <leg> | frontier | quality | auto | reset; the mix: /captain more oss | less cheap | oss=40%", "template": "/captain $ARGUMENTS"},
 		"euclid":        map[string]any{"description": "Euclid memory: status, or distill the run journal into registers", "template": "/euclid $ARGUMENTS"},

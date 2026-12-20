@@ -358,19 +358,7 @@ func codexAppServerCmdArgs(dir, task string) []string {
 	return append(args, CodexProxyArgs()...)
 }
 
-func codexAppServerSettings(leg Leg, dir, task string, effort Effort) (map[string]any, map[string]any) {
-	flag := ""
-	if leg == LegCodexCLI {
-		flag = strings.TrimSpace(os.Getenv("CAPTAIN_CODEX_CLI_EFFORT"))
-		if flag == "" {
-			flag = "xhigh"
-			if effort != "" {
-				flag = effort.CodexFlag()
-			}
-		}
-	} else if effort != "" {
-		flag = effort.CodexFlag()
-	}
+func codexAppServerSettings(dir, task string, target CodexTarget) (map[string]any, map[string]any) {
 	sandbox := strings.TrimSpace(os.Getenv("CAPTAIN_CODEX_CLI_SANDBOX"))
 	if IsSentTurn(task) {
 		sandbox = "workspace-write"
@@ -382,7 +370,7 @@ func codexAppServerSettings(leg Leg, dir, task string, effort Effort) (map[strin
 		sandbox = "danger-full-access"
 	}
 	thread := map[string]any{
-		"model": codexLegModel(leg, effort), "approvalPolicy": "never", "sandbox": sandbox,
+		"model": target.Model, "approvalPolicy": "never", "sandbox": sandbox,
 	}
 	turn := map[string]any{
 		"approvalPolicy": "never",
@@ -392,8 +380,9 @@ func codexAppServerSettings(leg Leg, dir, task string, effort Effort) (map[strin
 		thread["cwd"] = dir
 		turn["cwd"] = dir
 	}
-	if flag != "" {
-		turn["effort"] = flag
+	if target.Effort != "" {
+		thread["config"] = map[string]any{"model_reasoning_effort": target.Effort}
+		turn["effort"] = target.Effort
 	}
 	return thread, turn
 }
@@ -407,18 +396,19 @@ type codexAppTurn struct {
 }
 
 type codexAppStream struct {
-	leg         Leg
-	start       time.Time
-	steer       *Steer
-	prog        *progress
-	onDelta     func(string)
-	onStatus    func(string)
-	acc         strings.Builder
-	tokens      int
-	detail      *TokenUsage
-	firstOutput *int64
-	threadID    string
-	turn        chan codexAppTurn
+	leg           Leg
+	start         time.Time
+	steer         *Steer
+	prog          *progress
+	onDelta       func(string)
+	onStatus      func(string)
+	acc           strings.Builder
+	tokens        int
+	detail        *TokenUsage
+	firstOutput   *int64
+	threadID      string
+	reroutedModel string // written by the notification reader, read after it exits
+	turn          chan codexAppTurn
 }
 
 func newCodexAppStream(leg Leg, steer *Steer, prog *progress, onDelta, onStatus func(string)) *codexAppStream {
@@ -532,6 +522,17 @@ func (s *codexAppStream) notification(method string, raw json.RawMessage) {
 		if json.Unmarshal(raw, &params) == nil {
 			s.item(strings.Replace(method, "/", ".", 1), params.Item)
 		}
+	case "model/rerouted":
+		var route struct {
+			ToModel  string `json:"toModel"`
+			ThreadID string `json:"threadId"`
+		}
+		if json.Unmarshal(raw, &route) == nil && route.ThreadID == s.threadID && route.ToModel != "" {
+			s.reroutedModel = route.ToModel
+			if s.onStatus != nil {
+				s.onStatus("Codex rerouted to " + route.ToModel)
+			}
+		}
 	case "thread/tokenUsageUpdated", "thread/tokenUsage/updated":
 		var params struct {
 			TokenUsage struct {
@@ -568,7 +569,7 @@ func (s *codexAppStream) notification(method string, raw json.RawMessage) {
 	}
 }
 
-func runCodexAppServerStreamLeg(leg Leg, dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), effort Effort, steer *Steer) (result Result, runErr error) {
+func runCodexAppServerStreamLeg(leg Leg, dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), target CodexTarget, steer *Steer) (result Result, runErr error) {
 	start := time.Now()
 	ctx := context.Background()
 	prog := &progress{}
@@ -633,15 +634,23 @@ func runCodexAppServerStreamLeg(leg Leg, dir, task string, base, ceil time.Durat
 	if err == nil {
 		err = client.write(map[string]any{"method": "initialized", "params": map[string]any{}})
 	}
-	var threadID string
+	var threadID, reportedModel string
+	defer func() {
+		result.Model = reportedModel
+		if stream.reroutedModel != "" {
+			result.Model = stream.reroutedModel
+		}
+	}()
+	thread, turn := codexAppServerSettings(dir, task, target)
 	if err == nil {
-		thread, _ := codexAppServerSettings(leg, dir, task, effort)
 		callCtx, callCancel = context.WithTimeout(ctx, 30*time.Second)
 		var raw json.RawMessage
 		raw, err = client.call(callCtx, "thread/start", thread)
 		callCancel()
 		if err == nil {
 			var result struct {
+				Model  string `json:"model"`
+				Effort string `json:"reasoningEffort"`
 				Thread struct {
 					ID string `json:"id"`
 				} `json:"thread"`
@@ -649,13 +658,16 @@ func runCodexAppServerStreamLeg(leg Leg, dir, task string, base, ceil time.Durat
 			if json.Unmarshal(raw, &result) != nil || result.Thread.ID == "" {
 				err = errors.New("codex app-server thread/start returned no thread id")
 			} else {
+				reportedModel = strings.TrimSpace(result.Model)
+				if onStatus != nil && reportedModel != "" {
+					onStatus(fmt.Sprintf("Codex thread · model %s · effort %s", reportedModel, result.Effort))
+				}
 				threadID = result.Thread.ID
 				stream.threadID = threadID
 			}
 		}
 	}
 	if err == nil {
-		_, turn := codexAppServerSettings(leg, dir, task, effort)
 		turn["threadId"] = threadID
 		callCtx, callCancel = context.WithTimeout(ctx, 30*time.Second)
 		var raw json.RawMessage

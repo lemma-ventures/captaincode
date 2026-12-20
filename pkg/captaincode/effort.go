@@ -199,8 +199,8 @@ func (e Effort) CostMultiplier() float64 {
 	return 1
 }
 
-// CodexFlag is the value for codex exec model_reasoning_effort: codex's top
-// is xhigh.
+// CodexFlag maps Captain's routing ladder to its regular Codex reasoning
+// budgets. /max takes the selected model's advertised maximum separately.
 func (e Effort) CodexFlag() string {
 	if e == EffortMax {
 		return "xhigh"

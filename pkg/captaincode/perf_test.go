@@ -9,6 +9,7 @@ import (
 )
 
 func TestFrontierPoolIncludesCurrentModels(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir()) // exercise the compiled defaults independent of installed models
 	for leg, model := range map[Leg]string{
 		LegCarbon:   "google/gemini-4-carbon",
 		LegCodexCLI: "gpt-6-astra",

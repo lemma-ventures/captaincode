@@ -6,7 +6,7 @@ package captaincode
 // CLI's own login or GEMINI_API_KEY. It never calls OpenRouter.
 //
 // Event shapes are the public headless page for Gemini CLI 0.73.0
-// (checked 12 December 2026). This build has not run that CLI live:
+// and actual 0.73.0 streaming output:
 //
 //	{"type":"init","session_id":"…","model":"…"}
 //	{"type":"message","role":"assistant","content":"…"}
@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+const geminiCarbonModel = "gemini-4-carbon"
 
 // geminiCLIModel is CAPTAIN_GEMINI_CLI_MODEL, else the registry value.
 // "auto" means the CLI's own default: captain does not pass -m.
@@ -75,10 +77,15 @@ func dropOpenRouterEnv(env []string) []string {
 // geminiCLICmdArgs builds one headless Gemini CLI invocation.
 // A typed turn auto-approves tools. A sent turn uses plan mode so the CLI
 // does not wait for a person. A model of "auto" is the CLI default.
-func geminiCLICmdArgs(task string) []string {
+func geminiCLICmdArgs(task string, target *ModelTarget) []string {
+	model := geminiCLIModel()
+	if target != nil {
+		model = target.Model
+	}
+
 	args := []string{"-p", task, "--output-format", "stream-json"}
-	if m := geminiCLIModel(); m != "" && !strings.EqualFold(m, "auto") {
-		args = append(args, "-m", m)
+	if model != "" && !strings.EqualFold(model, "auto") {
+		args = append(args, "-m", model)
 	}
 	if IsSentTurn(task) {
 		return append(args, "--approval-mode", "plan")
@@ -91,7 +98,7 @@ type geminiEvent struct {
 	Role       string          `json:"role"`
 	Content    json.RawMessage `json:"content"`
 	Text       string          `json:"text"`
-	Delta      string          `json:"delta"`
+	Delta      json.RawMessage `json:"delta"`
 	Message    string          `json:"message"`
 	SessionID  string          `json:"session_id"`
 	Model      string          `json:"model"`
@@ -100,7 +107,11 @@ type geminiEvent struct {
 	Response   string          `json:"response"`
 	Stats      struct {
 		Models map[string]struct {
-			Tokens struct {
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
+			TotalTokens  int `json:"total_tokens"`
+			Cached       int `json:"cached"`
+			Tokens       *struct {
 				Prompt     int `json:"prompt"`
 				Candidates int `json:"candidates"`
 				Cached     int `json:"cached"`
@@ -137,8 +148,8 @@ func geminiChunk(ev geminiEvent) string {
 	if ev.Text != "" {
 		return ev.Text
 	}
-	if ev.Delta != "" {
-		return ev.Delta
+	if delta := jsonText(ev.Delta); delta != "" {
+		return delta
 	}
 	return jsonText(ev.Content)
 }
@@ -180,8 +191,15 @@ func geminiUsage(ev geminiEvent) (int, *TokenUsage, string) {
 	saw := false
 	for name, m := range ev.Stats.Models {
 		saw = true
-		if model == "" {
+		if len(ev.Stats.Models) == 1 {
 			model = name
+		}
+		if m.Tokens == nil {
+			prompt += m.InputTokens
+			cand += m.OutputTokens
+			cached += m.Cached
+			total += m.TotalTokens
+			continue
 		}
 		prompt += m.Tokens.Prompt
 		cand += m.Tokens.Candidates
@@ -208,7 +226,7 @@ func steerTaskOf(steer *Steer) string {
 
 // runGeminiCLIStream runs one task through `gemini -p` and folds stream-json
 // into a Result. Time bounds follow the other CLI legs.
-func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer) (result Result, runErr error) {
+func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer, target *ModelTarget) (result Result, runErr error) {
 	if IsReadOnlyTurn(task) {
 		return Result{}, fmt.Errorf("gemini cli does not enforce the remote read-only tool policy")
 	}
@@ -223,9 +241,18 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 	}
 	ctx, stopped, detachStop := interruptible(ctx, steer, LegGeminiCLI)
 	defer detachStop()
-	cmd := exec.CommandContext(ctx, geminiBin(), geminiCLICmdArgs(task)...)
+	cmd := exec.CommandContext(ctx, geminiBin(), geminiCLICmdArgs(task, target)...)
 	cmd.Dir = dir
 	cmd.Env = geminiCLIEnv(os.Environ(), task, steerTaskOf(steer))
+	if target != nil {
+		home, cleanup, err := geminiThinkingHome(*target)
+		if err != nil {
+			return Result{}, err
+		}
+		defer cleanup()
+		cmd.Env = append(cmd.Env, "GEMINI_CLI_HOME="+home)
+	}
+
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -327,7 +354,7 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 			if usage != nil {
 				detail = usage
 			}
-			if used != "" && model == "" {
+			if used != "" {
 				model = used
 			}
 			if acc.Len() == 0 && ev.Response != "" {
@@ -369,6 +396,9 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 			return Result{}, classifyGeminiCLIFailure(failed)
 		}
 		return Result{}, fmt.Errorf("gemini -p: %w", waitErr)
+	}
+	if target != nil && model != "" && model != target.Model {
+		return Result{}, fmt.Errorf("Gemini CLI reported %s for /max, which requested %s", model, target.Model)
 	}
 	return Result{Text: acc.String(), Tokens: tokens, TokenUsage: detail, FirstOutputMs: firstOutput,
 		DurationMs: time.Since(start).Milliseconds(), Streamed: onDelta != nil, Model: model, SessionID: session}, nil

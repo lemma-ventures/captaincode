@@ -111,7 +111,7 @@ func TestSlashCommandsListRouteWords(t *testing.T) {
 func TestGrokCLIArgs(t *testing.T) {
 	t.Setenv("CAPTAIN_GROK_CLI_MODEL", "")
 	t.Setenv("CAPTAIN_GROK_CLI_EFFORT", "")
-	args := strings.Join(grokCLICmdArgs("/tmp/repo", "fix it"), " ")
+	args := strings.Join(grokCLICmdArgs("/tmp/repo", "fix it", nil), " ")
 	for _, want := range []string{"-p fix it", "--output-format streaming-json", "-m grok-4.7", "--cwd /tmp/repo", "--always-approve"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args %q lack %q", args, want)
@@ -122,7 +122,7 @@ func TestGrokCLIArgs(t *testing.T) {
 	}
 	t.Setenv("CAPTAIN_GROK_CLI_MODEL", "grok-4.7-build-fast")
 	t.Setenv("CAPTAIN_GROK_CLI_EFFORT", "high")
-	args = strings.Join(grokCLICmdArgs("", "x"), " ")
+	args = strings.Join(grokCLICmdArgs("", "x", nil), " ")
 	if !strings.Contains(args, "-m grok-4.7-build-fast") || !strings.Contains(args, "--reasoning-effort high") {
 		t.Errorf("env pins ignored: %q", args)
 	}

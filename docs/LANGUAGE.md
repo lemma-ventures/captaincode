@@ -1,6 +1,6 @@
 # The Captain command language
 
-Version **3.4** · normative · implementation: `pkg/captaincode/language.go`
+Version **3.6** · normative · implementation: `pkg/captaincode/language.go`
 
 Every line typed into a Captain session is a program in this language: a task, plus the words
 that say who runs it, how, how often, and in what order. This document defines the language.
@@ -109,7 +109,7 @@ modifier      = lane | pool | skill | model | "/frontier" ;
 lane          = "/quality" | "/q" | "/best" | "/speed" | "/fast" | "/save" | "/cheap" ;
 pool          = "/oss" | "/open" | "/deterministic" | "/det" | "/adi" ;
 skill         = "/noslop" | skill-ask ;
-model         = "/fable" ;                         (* Fable 5.2 on the claude leg; alone it reads as /claude /fable *)
+model         = "/fable" | "/max" | "/highest" ;                         (* /fable selects Fable on Claude; /max and /highest accept a CLI word *)
 skill-ask     = "/skill" , 1*( skill-name , [ "," ] ) ;   (* "/skill rdkit,pymc" - commas, no spaces *)
 skill-name    = lowercase-word ;
 leg           = "/" , leg-id ;                       (* the registered legs, and /frontier *)
@@ -209,6 +209,7 @@ Text with no head is routed ([ROUTING.md](ROUTING.md)). `/auto` asks for routing
 | `/oss` `/open` | pool | Open-weight models only. |
 | `/deterministic` `/det` `/adi` | pool | Legs green in the Agentic Determinism Index only ([ADI.md](ADI.md)). |
 | `/noslop` | skill | The plain-writing rules for every worker of the turn. |
+| `/max` `/highest` | model | An optional CLI word selects Claude, Codex, Grok, Kiro or Gemini. Bare `/max` defaults to Codex. With no task, show the selection. With a task, dispatch it with the selected model and effort. Each repeat round resolves the pair again. Gemini requests `gemini-4-carbon` with `HIGH` thinking even when its local model picker omits Carbon. A catalog or login failure is returned for the named CLI. |
 | `/fable` | model | Claude Fable 5.2 on the claude leg for this turn (`/frontier /fable`, `/claude-cli /fable`). Alone it reads as `/claude /fable`. Captain also picks Fable for high-complexity work at max effort ([CONFIGURATION.md](CONFIGURATION.md)). |
 | `/skill rdkit,pymc` | skill | Stock the named synced skills for the turn, whatever the task's words select. A space after a comma ends the list. |
 
@@ -393,6 +394,8 @@ says why and the version moves.
 
 | Version | Date | Change |
 |---|---|---|
+| 3.6 | 2026-12-19 | Added named CLI selection to `/max` and `/highest`, including `/kiro-cli` for the Kiro transport. |
+| 3.5 | 2026-12-19 | Added the Astra selection command `/max` and its alias `/highest`. |
 | 3.4 | 2026-11-29 | `/roadmap` is a control line: it prints the roadmap brief, the board (`/roadmap board`) or one item (`/roadmap <ID>`) from the records and starts no worker. Every line that parsed before reads the same; `/roadmap` was refused as an unknown word. |
 | 3.3 | 2026-11-15 | The outcome words `/accept`, `/reject`, `/correction` and `/regressed` are control lines that record a verdict on the session's last task. They never start a turn. Every line that parsed before reads the same; the words were refused as unknown words. |
 | 3.2 | 2026-11-10 | `/fable` is a modifier: Claude Fable 5.2 on the claude leg for the turn, after `/frontier` or `/claude-cli`, or alone as `/claude /fable`. Every line that parsed before reads the same; `/fable` was refused as an unknown word. |
