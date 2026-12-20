@@ -218,7 +218,7 @@ var defaultLegSpecs = []LegSpec{
 	{ID: LegGrokCLI, Transport: TransportGrokCLI, Model: "grok-4.7", AA: "grok-4-7",
 		Ctx: 262144, Vision: true, Subscription: true, NamedOnly: true, Display: "Grok CLI (captain · grok -p, Grok Build)",
 		Note: "xAI's own Grok Build CLI on this host (grok -p, grok-4.7 - its default once signed in, the model grok-max runs; grok-4.7-build-fast and grok-4.6 are also offered, CAPTAIN_GROK_CLI_MODEL pins one), on its own login (~/.grok/auth.json, `grok login`) or XAI_API_KEY; runs only when named (/grok-cli). The grok and grok-max legs are xAI through opencode"},
-	{ID: LegCarbon, Transport: TransportOpencode, Provider: "openrouter", Model: "google/gemini-4-carbon", AA: "gemini-4-carbon",
+	{ID: LegCarbon, Transport: TransportOpencode, Provider: "openrouter", Model: "google/" + geminiCarbonModel, AA: geminiCarbonModel,
 		PriceIn: 2, PriceOut: 10, Ctx: 1048576, Vision: true, Open: boolp(false), Frontier: true, Prior: 9.5,
 		// Medium work at most: Carbon tops the frontier scores, so the
 		// high-complexity pick sent it every long task, and nine of those

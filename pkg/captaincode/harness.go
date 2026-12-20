@@ -131,11 +131,16 @@ func newestRelease(alias string) string {
 // RunLabel is how a run reads: harness:model@effort:x. An empty effort is
 // the transport's own default.
 func RunLabel(l Leg, e Effort) string {
+	return RunModelLabel(l, ModelAt(l, e), e)
+}
+
+// RunModelLabel formats a model identity supplied by the worker or its caller.
+func RunModelLabel(l Leg, model string, e Effort) string {
 	eff := string(e)
 	if eff == "" {
 		eff = "default"
 	}
-	return Harness(l) + ":" + ModelAt(l, e) + "@effort:" + eff
+	return Harness(l) + ":" + model + "@effort:" + eff
 }
 
 // EffortModel is one model a leg runs and the efforts it runs it at.

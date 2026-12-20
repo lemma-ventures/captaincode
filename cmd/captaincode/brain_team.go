@@ -677,9 +677,9 @@ func (b *brain) frontierChat(w http.ResponseWriter, req oaiChatReq, prompt strin
 	}
 	shown := displayLeg(ranLeg, pick.Leg)
 	label := captaincode.RunLabel(shown, effort)
-	recordRunHistory(runRecord{Kind: "frontier", Model: captaincode.ModelIDAt(shown, captaincode.EffortMax),
+	recordRunHistory(workerHistory(runRecord{Kind: "frontier", Model: captaincode.ModelIDAt(shown, effort), Logs: logPaths(res),
 		Legs: []string{string(shown)}, Effort: string(effort), Label: label,
-		Task: lastUserTurn(prompt), Output: res.Text, DurationMs: time.Since(t0).Milliseconds()})
+		Task: lastUserTurn(prompt), Output: res.Text, DurationMs: time.Since(t0).Milliseconds()}, res))
 	fmt.Printf("captain brain: frontier done on %s in %s (%d chars)\n", shown, time.Since(t0).Round(time.Millisecond), len(res.Text))
 	b.pushActivity(frontierActivity(req.ws.Dir, "done", shown, effort, promptPeek(res.Text), time.Since(t0).Milliseconds()))
 	go b.recordRunAt(ranLeg, prompt, res, ws, taskID, 1, "", "", stocked...)

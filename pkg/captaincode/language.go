@@ -16,7 +16,7 @@ import (
 // LanguageVersion is the version of docs/LANGUAGE.md this parser implements.
 // A change that alters how an existing line is read bumps the major version;
 // a new word or form that leaves every existing line alone bumps the minor.
-const LanguageVersion = "3.4"
+const LanguageVersion = "3.6"
 
 // ownLineWords are the control words that take the rest of the line as
 // their argument: nothing after them is read as a command.
@@ -87,6 +87,15 @@ func readTurn(t string) Turn {
 			out.Stages = append(out.Stages, legs)
 		}
 		return out
+	}
+	if leg, task, ok := MaxCLITask(t); ok {
+		if task == "" {
+			if leg == LegCodexCLI {
+				return Turn{Kind: "control", Head: "max"}
+			}
+			return Turn{Kind: "control", Head: "max", Text: CLIWord(leg)}
+		}
+		return Turn{Kind: "leg", Head: string(leg), Modifiers: []string{"max"}, Text: task}
 	}
 	// /frontier and /team outrank the control words (the TUI forces their
 	// pseudo-model), as in the brain's dispatch.
@@ -269,4 +278,40 @@ func (t Turn) String() string {
 	}
 	b.WriteString(")")
 	return b.String()
+}
+
+// MaxCLITask reads the command from leading whole words in either order.
+// A bare maximum selects the existing default, Codex.
+func MaxCLITask(raw string) (Leg, string, bool) {
+	rest := strings.TrimSpace(raw)
+	leg := LegCodexCLI
+	found, named := false, false
+	var modifiers []string
+scan:
+	for strings.HasPrefix(rest, "/") {
+		i := strings.IndexAny(rest, " \t\r\n:")
+		if i < 0 {
+			i = len(rest)
+		}
+		word := strings.ToLower(rest[1:i])
+		switch word {
+		case "max", "highest":
+			found = true
+		default:
+			if modifierWordRe.FindString(rest[:i]) == rest[:i] && word != "frontier" {
+				modifiers = append(modifiers, rest[:i])
+				break
+			}
+			l, ok := ResolveLegWord(word)
+			if !ok || named {
+				break scan
+			}
+			leg, named = l, true
+		}
+		rest = strings.TrimLeft(rest[i:], " \t\r\n:")
+	}
+	if rest != "" && len(modifiers) != 0 {
+		rest = strings.Join(modifiers, " ") + " " + rest
+	}
+	return leg, rest, found
 }

@@ -20,6 +20,7 @@ package captaincode
 // hand-added `"*": "allow"` there silently re-allowed .env reads.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -100,6 +101,8 @@ func defaultCommands() map[string]any {
 		"free":          map[string]any{"description": "force the free leg (zero cost)", "template": "/free $ARGUMENTS"},
 		"team":          map[string]any{"description": "force an ensemble: director plans parallel workers", "template": "/team $ARGUMENTS"},
 		"frontier":      map[string]any{"description": "maximum effort: strongest model, strongest version, maxed thinking budget", "template": "/frontier $ARGUMENTS"},
+		"max":           map[string]any{"description": "show the strongest model and effort for a named CLI (default: Codex), or run a prompt with it", "template": "/max $ARGUMENTS"},
+		"highest":       map[string]any{"description": "alias for /max", "template": "/highest $ARGUMENTS"},
 		"init":          initCommandEntry(),
 		"captain":       map[string]any{"description": "cheat sheet; the helm: /captain director | <leg> | frontier | quality | auto | reset; the mix: /captain more oss | less cheap | oss=40%", "template": "/captain $ARGUMENTS"},
 		"euclid":        map[string]any{"description": "Euclid memory: status, or distill the run journal into registers", "template": "/euclid $ARGUMENTS"},
@@ -438,25 +441,16 @@ func StripJSONC(src []byte) []byte {
 				i++
 			}
 			i++ // skip the trailing '/'
+		case c == '}' || c == ']':
+			if tail := bytes.TrimRight(out, " \t\n\r"); len(tail) > 0 && tail[len(tail)-1] == ',' {
+				tail[len(tail)-1] = ' '
+			}
+			out = append(out, c)
 		default:
 			out = append(out, c)
 		}
 	}
-	// Trailing commas: a ',' whose next non-whitespace is '}' or ']'.
-	var clean []byte
-	for i := 0; i < len(out); i++ {
-		if out[i] == ',' {
-			j := i + 1
-			for j < len(out) && (out[j] == ' ' || out[j] == '\t' || out[j] == '\n' || out[j] == '\r') {
-				j++
-			}
-			if j < len(out) && (out[j] == '}' || out[j] == ']') {
-				continue
-			}
-		}
-		clean = append(clean, out[i])
-	}
-	return clean
+	return out
 }
 
 func configHome() string {

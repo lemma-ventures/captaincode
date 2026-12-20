@@ -278,3 +278,27 @@ compare /usr/bin/claude and /opt/homebrew/bin/claude
 
 /quality fix it gate: definitely-missing-gate-checker --all
 = (error "gate cannot run:")
+
+
+# Versioned Astra at the CLI's strongest effort (3.5)
+/max
+= (control max)
+/highest
+= (control max)
+/max explain the failing test
+= (leg codex-cli [max] "explain the failing test")
+/repeat 3 /highest explain the failing test
+= (repeat 3 (leg codex-cli [max] "explain the failing test"))
+
+
+# Highest model and native reasoning effort on a selected CLI (3.6)
+/max /claude-cli
+= (control max "claude-cli")
+/max /codex-cli write the test
+= (leg codex-cli [max] "write the test")
+/max /grok-cli write the test
+= (leg grok-cli [max] "write the test")
+/kiro-cli /highest write the test
+= (leg ergo [max] "write the test")
+/repeat 3 /max /gemini-cli write the test
+= (repeat 3 (leg gemini-cli [max] "write the test"))

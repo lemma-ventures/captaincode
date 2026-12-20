@@ -69,12 +69,21 @@ func hasLeg(r runRecord, leg string) bool {
 // harness:model@effort. "frontier" is the lane, not a model. The worker
 // that ran is claude or codex-cli (or whichever leg the record names).
 func runShown(r runRecord) string {
-	if r.Label != "" && r.Label != "frontier" {
-		return r.Label
-	}
 	effort := captaincode.Effort(r.Effort)
 	if effort == "" && (r.Kind == "frontier" || r.Model == "frontier") {
 		effort = captaincode.EffortMax
+	}
+	if len(r.Legs) == 1 {
+		model := r.ReportedModel
+		if model == "" {
+			model = r.RequestedModel
+		}
+		if model != "" {
+			return captaincode.RunModelLabel(captaincode.Leg(r.Legs[0]), captaincode.ModelShort(model), effort)
+		}
+	}
+	if r.Label != "" && r.Label != "frontier" {
+		return r.Label
 	}
 	var parts []string
 	for _, id := range r.Legs {

@@ -53,6 +53,8 @@ Type these in the Captain terminal:
 
 | Command | Use it for |
 |---|---|
+| `/max /claude-cli` or `/highest /grok-cli` | Show the selected model and maximum native reasoning effort. Supports `/codex-cli` (the default), `/claude-cli`, `/grok-cli`, `/kiro-cli` and `/gemini-cli`. Gemini requests `gemini-4-carbon` with `HIGH` thinking. |
+| `/max investigate the deadlock` | Run that exact selection on Codex. Use `/repeat 3 /max /gemini-cli <task>` for successive Gemini rounds. Worker logs record the requested settings and the model reported by the CLI when available. |
 | `/frontier investigate the deadlock` | Use a configured frontier model at maximum effort. |
 | `/save update the changelog` | Prefer economical workers for this turn. This is not a spending cap. |
 | `/team review the API design` | Get several workers' views and one reviewed answer. |

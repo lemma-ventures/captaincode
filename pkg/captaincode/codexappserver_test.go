@@ -102,7 +102,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 		case "initialize":
 			response(req.ID, map[string]any{})
 		case "thread/start":
-			response(req.ID, map[string]any{"thread": map[string]any{"id": "thread-1"}})
+			response(req.ID, map[string]any{"thread": map[string]any{"id": "thread-1"}, "model": "fixture-version", "reasoningEffort": "high"})
 		case "turn/start":
 			response(req.ID, map[string]any{"turn": map[string]any{"id": "turn-1", "items": []any{}, "status": "inProgress"}})
 			if scenario == "malformed" {
@@ -113,7 +113,10 @@ func TestCodexAppServerHelper(t *testing.T) {
 				fmt.Println(strings.Repeat("x", codexAppServerMaxLine+1))
 				continue
 			}
-			if scenario == "normal" || scenario == "parity" || scenario == "slow-exit" {
+			if scenario == "rerouted" {
+				notify("model/rerouted", map[string]any{"threadId": "thread-1", "turnId": "turn-1", "fromModel": "fixture-version", "toModel": "fixture-replacement"})
+			}
+			if scenario == "rerouted" || scenario == "normal" || scenario == "parity" || scenario == "slow-exit" {
 				notify("item/completed", map[string]any{"threadId": "thread-1", "turnId": "turn-1", "item": map[string]any{"id": "item-1", "type": "agentMessage", "text": "app-server answer"}})
 				complete("completed")
 			}
@@ -211,12 +214,19 @@ func TestCodexAppServerNormalTurn(t *testing.T) {
 	res, err, _, _ := runAppServerFixture(t, "normal")
 	require.NoError(t, err)
 	assert.Equal(t, "app-server answer", res.Text)
+	assert.Equal(t, "fixture-version", res.Model)
 	assert.Equal(t, "thread-1", res.SessionID)
 	assert.Equal(t, 12, res.Tokens)
 	require.NotNil(t, res.TokenUsage)
 	assert.Equal(t, 6, *res.TokenUsage.Input)
 	assert.Equal(t, 4, *res.TokenUsage.CacheRead)
 	assert.Equal(t, 2, *res.TokenUsage.Output)
+}
+
+func TestCodexAppServerReportsReroutedModel(t *testing.T) {
+	res, err, _, _ := runAppServerFixture(t, "rerouted")
+	require.NoError(t, err)
+	assert.Equal(t, "fixture-replacement", res.Model)
 }
 
 // A turn that completed keeps its answer when the server is killed during
@@ -298,7 +308,7 @@ func TestCodexAppServerSettingsMatchExec(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("CAPTAIN_CODEX_CLI_SANDBOX", test.sandbox)
-			thread, turn := codexAppServerSettings(LegCodexCLI, "/tmp/project", test.task, EffortHigh)
+			thread, turn := codexAppServerSettings("/tmp/project", test.task, CodexSettings(LegCodexCLI, EffortHigh))
 			assert.Equal(t, test.want, thread["sandbox"])
 			assert.Equal(t, "never", thread["approvalPolicy"])
 			assert.Equal(t, "never", turn["approvalPolicy"])
@@ -374,6 +384,6 @@ func BenchmarkCodexAppServerSettings(b *testing.B) {
 	b.Setenv("CAPTAIN_CODEX_CLI_EFFORT", "")
 	b.ReportAllocs()
 	for b.Loop() {
-		codexAppServerSettings(LegCodexCLI, "/tmp/project", "task", EffortHigh)
+		codexAppServerSettings("/tmp/project", "task", CodexSettings(LegCodexCLI, EffortHigh))
 	}
 }

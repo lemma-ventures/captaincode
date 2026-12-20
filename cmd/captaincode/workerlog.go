@@ -114,12 +114,25 @@ func openWorkerLog(ws captaincode.Workspace, leg captaincode.Leg, task string) *
 	// The model the leg dispatches at this effort: "frontier" or "quality"
 	// alone does not say which model ran.
 	model := captaincode.ModelIDAt(leg, ws.Effort)
+	requested := ""
+	var target captaincode.ModelTarget
+	if sel := ws.MaxTarget; sel != nil && sel.Leg == leg {
+		target = sel.ModelTarget
+	} else if sp, ok := captaincode.Spec(leg); ok && sp.Transport == captaincode.TransportCodexCLI {
+		target = ws.CodexSettings(leg)
+	}
+	if target.Model != "" {
+		model = target.Model
+		if target.Effort != "" {
+			requested = "requested_effort: " + headerLine(target.Effort) + "\n"
+		}
+	}
 	// Mask before headerLine cuts at 600: a cut through a key leaves a prefix
 	// the masker no longer recognizes.
 	masked, _ := captaincode.MaskSecrets(lastUserTurn(task), "[secret]")
 	taskLine := headerLine(masked)
-	fmt.Fprintf(f, "# captain worker log\nleg: %s\nmodel: %s\nstarted: %s\ncwd: %s\n%stask: %s\n%s%s---\n",
-		leg, model, now.Format(time.RFC3339), ws.Dir, from, taskLine, typedLine(ws.Typed, taskLine), promptLine)
+	fmt.Fprintf(f, "# captain worker log\nleg: %s\nmodel: %s\n%sstarted: %s\ncwd: %s\n%stask: %s\n%s%s---\n",
+		leg, model, requested, now.Format(time.RFC3339), ws.Dir, from, taskLine, typedLine(ws.Typed, taskLine), promptLine)
 	return l
 }
 
@@ -196,6 +209,9 @@ func (l *workerLog) close(res captaincode.Result, err error) string {
 	_, _ = fmt.Fprintf(l.f, "\n---\n%s in %s (%d chars)\n", outcome, time.Since(l.started).Round(time.Second), len(res.Text))
 	if err != nil {
 		_, _ = fmt.Fprintf(l.f, "error: %s\n", err.Error())
+	}
+	if res.Model != "" {
+		fmt.Fprintf(l.f, "reported_model: %s\n", headerLine(res.Model))
 	}
 	if res.Partial {
 		_, _ = l.f.WriteString("partial: true\n")

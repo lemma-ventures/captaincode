@@ -106,6 +106,18 @@ func TestFrontierRunNamesTheModelThatRan(t *testing.T) {
 	assert.NotContains(t, runLine(claude), "frontier")
 }
 
+func TestLastRunsShowsReportedModelAndSelectedEffort(t *testing.T) {
+	r := runRecord{Kind: "frontier", Label: "old-label", Legs: []string{"codex-cli"}, Effort: "max"}
+	res := captaincode.Result{RequestedTarget: captaincode.ModelTarget{Model: "selected", Effort: "ultra"}}
+	rec := workerHistory(r, res)
+	require.Equal(t, "codex-cli:selected@effort:ultra", rec.Label)
+	res.Model = "observed"
+	rec = workerHistory(r, res)
+	require.Equal(t, "codex-cli:observed@effort:ultra", rec.Label)
+	rec.Label = "old-label"
+	require.Contains(t, runLine(rec), "codex-cli:observed@effort:ultra")
+}
+
 func TestFailedRunsAreRecorded(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	recordRunHistory(runRecord{Kind: "solo", Legs: []string{"grok"}, Task: "the lost turn",

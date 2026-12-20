@@ -289,7 +289,7 @@ func (b *brain) verifyAndEscalate(ws captaincode.Workspace, leg captaincode.Leg,
 		}
 	}
 	// 3. leg escalation: the next stronger leg on the frontier chain.
-	if b.escalation.CanEscalate(0) && b.reserveAttempt(taskID) {
+	if ws.MaxTarget == nil && b.escalation.CanEscalate(0) && b.reserveAttempt(taskID) {
 		b.mu.Lock()
 		next, found := b.escalation.NextEscalation(leg, tried, b.allowed, b.ledger.Cooldowns, time.Now())
 		b.mu.Unlock()

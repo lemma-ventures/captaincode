@@ -23,7 +23,7 @@ var (
 	// /claude X > /grok > /codex-cli" asks each leg for its most performant
 	// settings, it does not ask claude to answer with "/claude X" as its
 	// text (live 2026-09-21).
-	modifierWordRe = regexp.MustCompile(`(?i)^/(quality|q|best|speed|fast|save|cheap|oss|open|deterministic|det|adi|noslop|fable|frontier)\b[\s:]*`)
+	modifierWordRe = regexp.MustCompile(`(?i)^/(quality|q|best|speed|fast|save|cheap|oss|open|deterministic|det|adi|noslop|fable|max|highest|frontier)\b[\s:]*`)
 	controlHeadRe  = regexp.MustCompile(`(?i)^/(repeat|parallel|team|frontier|wf|run)\b[\s:]*`)
 	countRe        = regexp.MustCompile(`^\d+\s*`)
 )
@@ -147,7 +147,7 @@ func headFollows(rest string) bool {
 var slashControlWords = []string{
 	// modifiers (modifierWordRe)
 	"quality", "q", "best", "speed", "fast", "save", "cheap", "oss", "open",
-	"deterministic", "det", "adi", "noslop", "fable", "frontier",
+	"deterministic", "det", "adi", "noslop", "fable", "frontier", "max", "highest",
 	// control words (controlHeadRe and the workflow compiler)
 	"repeat", "parallel", "team", "wf", "workflow", "run", "wfrun", "openshell",
 	// the brain's and the plugin's own commands
