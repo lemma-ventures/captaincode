@@ -218,19 +218,19 @@ var defaultLegSpecs = []LegSpec{
 	{ID: LegGrokCLI, Transport: TransportGrokCLI, Model: "grok-4.7", AA: "grok-4-7",
 		Ctx: 262144, Vision: true, Subscription: true, NamedOnly: true, Display: "Grok CLI (captain · grok -p, Grok Build)",
 		Note: "xAI's own Grok Build CLI on this host (grok -p, grok-4.7 - its default once signed in, the model grok-max runs; grok-4.7-build-fast and grok-4.6 are also offered, CAPTAIN_GROK_CLI_MODEL pins one), on its own login (~/.grok/auth.json, `grok login`) or XAI_API_KEY; runs only when named (/grok-cli). The grok and grok-max legs are xAI through opencode"},
-	{ID: LegCarbon, Transport: TransportOpencode, Provider: "openrouter", Model: "google/" + geminiCarbonModel, AA: geminiCarbonModel,
+	// carbon and neon run on the Gemini CLI (gemini -p -m <model>) on this
+	// host's Google login, like gemini-cli but on automatic routing. Off
+	// OpenRouter and off the medium-work cap since 2026-12-21: Carbon's
+	// direct-CLI runs held up on long work where the OpenRouter route stalled
+	// (11-14 Nov), and Neon shares the route.
+	{ID: LegCarbon, Transport: TransportGeminiCLI, Model: geminiCarbonModel, AA: geminiCarbonModel,
 		PriceIn: 4, PriceOut: 20, Ctx: 1048576, Vision: true, Open: boolp(false), Prior: 9.5,
-		// Medium work at most: the high-complexity pick sent it every long
-		// task, and nine of those failed with nothing kept (stall kills, and
-		// Google's 400 on a request ending with a model turn, 11-14 Nov).
-		MaxClass: ClassMedium,
-		Display:  "Gemini 4 Carbon (captain · OpenRouter)",
-		Note:     "Gemini 4 Carbon via OpenRouter, paid per token ($4/M in, $20/M out; the $2/$10 introductory price ended). Out of /frontier since 2026-12-21: Neon scores higher (AA v5.1: 59 at xhigh against Carbon's 55 at high) for less ($7.52 a task against $8.80). /carbon forces it; /max /gemini-cli runs Carbon at its highest effort through the Gemini CLI"},
-	{ID: LegNeon, Transport: TransportOpencode, Provider: "openrouter", Model: "google/" + geminiNeonModel, AA: geminiNeonModel, // the plain row is Neon at its top effort, xhigh
+		Display: "Gemini 4 Carbon (captain · gemini -p, gemini-4-carbon)",
+		Note:    "Gemini 4 Carbon through the Gemini CLI on this host's login (gemini -p -m gemini-4-carbon; CAPTAIN_CARBON_MODEL pins another), no OpenRouter. Any complexity since 2026-12-21. Out of /frontier by price (AA v5.1: 55 at high for $8.80 a task, against Neon's 59 for $7.52); /carbon forces it, /max /gemini-cli runs it at its highest effort"},
+	{ID: LegNeon, Transport: TransportGeminiCLI, Model: geminiNeonModel, AA: geminiNeonModel, // the plain row is Neon at its top effort, xhigh
 		PriceIn: 3, PriceOut: 15, Ctx: 1048576, Vision: true, Open: boolp(false), Frontier: true, Prior: 9.3,
-		MaxClass: ClassMedium, // Carbon's long-run stalls (11-14 Nov) until Neon has its own record
-		Display:  "Gemini 4 Neon (captain · OpenRouter)",
-		Note:     "Gemini 4 Neon via OpenRouter, paid per token ($3/M in, $15/M out). Google's /frontier leg from 2026-12-21: AA v5.1 scores it 59 at xhigh, above Opus 5.5 at max (55), for $7.52 per index task - inside the price band (frontier_band.go). Medium work at most until it has a record on long runs; /neon forces it"},
+		Display: "Gemini 4 Neon (captain · gemini -p, gemini-4-neon)",
+		Note:    "Gemini 4 Neon through the Gemini CLI on this host's login (gemini -p -m gemini-4-neon; CAPTAIN_NEON_MODEL pins another), no OpenRouter. Google's /frontier leg from 2026-12-21: AA v5.1 scores it 59 at xhigh, above Opus 5.5 at max (55), for $7.52 per index task - inside the price band (frontier_band.go). Any complexity; /neon forces it"},
 	// gemini-cli and ergo are named-only CLI legs that run on this host with
 	// their own credential stores. They never appear on automatic routing or
 	// in /oss.

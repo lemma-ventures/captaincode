@@ -34,11 +34,25 @@ const geminiNeonModel = "gemini-4-neon"
 
 // geminiCLIModel is CAPTAIN_GEMINI_CLI_MODEL, else the registry value.
 // "auto" means the CLI's own default: captain does not pass -m.
-func geminiCLIModel() string {
-	if m := strings.TrimSpace(os.Getenv(specs[LegGeminiCLI].EnvPrefix() + "_MODEL")); m != "" {
+func geminiCLIModel() string { return geminiLegModel(LegGeminiCLI) }
+
+// geminiLegModel is the model a Gemini CLI leg runs: CAPTAIN_<LEG>_MODEL,
+// else its registry value. carbon and neon pin their Gemini 4 model on the
+// same CLI and login as gemini-cli (2026-12-21: off OpenRouter).
+func geminiLegModel(leg Leg) string {
+	if m := strings.TrimSpace(os.Getenv(specs[leg].EnvPrefix() + "_MODEL")); m != "" {
 		return m
 	}
-	return specs[LegGeminiCLI].Model
+	return specs[leg].Model
+}
+
+// geminiLeg is the leg a Gemini CLI run reports as: gemini-cli unless a
+// carbon or neon run names itself.
+func geminiLeg(legs []Leg) Leg {
+	if len(legs) > 0 && legs[0] != "" {
+		return legs[0]
+	}
+	return LegGeminiCLI
 }
 
 func geminiBin() string {
@@ -56,10 +70,10 @@ var geminiPrivacyEnv = []string{
 	"GEMINI_TELEMETRY_LOG_PROMPTS=false",
 }
 
-func geminiCLIEnv(base []string, task, steerTask string) []string {
+func geminiCLIEnv(base []string, task, steerTask string, leg ...Leg) []string {
 	env := append([]string(nil), base...)
 	env = append(env, geminiPrivacyEnv...)
-	env = append(env, GateWorkerEnv(LegGeminiCLI, task, steerTask)...)
+	env = append(env, GateWorkerEnv(geminiLeg(leg), task, steerTask)...)
 	return dropOpenRouterEnv(append(env, WorkerGuardEnv(task)...))
 }
 
@@ -80,8 +94,8 @@ func dropOpenRouterEnv(env []string) []string {
 // geminiCLICmdArgs builds one headless Gemini CLI invocation.
 // A typed turn auto-approves tools. A sent turn uses plan mode so the CLI
 // does not wait for a person. A model of "auto" is the CLI default.
-func geminiCLICmdArgs(task string, target *ModelTarget) []string {
-	model := geminiCLIModel()
+func geminiCLICmdArgs(task string, target *ModelTarget, leg ...Leg) []string {
+	model := geminiLegModel(geminiLeg(leg))
 	if target != nil {
 		model = target.Model
 	}
@@ -179,12 +193,12 @@ func geminiCLIAuthError(msg string) bool {
 		strings.Contains(m, " 401")
 }
 
-func classifyGeminiCLIFailure(msg string) error {
+func classifyGeminiCLIFailure(msg string, leg ...Leg) error {
 	switch {
 	case codexCLIRateLimited(msg):
-		return rateLimited(LegGeminiCLI, msg)
+		return rateLimited(geminiLeg(leg), msg)
 	case geminiCLIAuthError(msg):
-		return loginNeeded(LegGeminiCLI, "gemini", msg)
+		return loginNeeded(geminiLeg(leg), "gemini", msg)
 	case transientProviderError(msg) || codexCLIOutage(msg):
 		return fmt.Errorf("gemini -p: %w: %s", ErrProviderDown, truncateStr(msg, 160))
 	}
@@ -237,6 +251,13 @@ func steerTaskOf(steer *Steer) string {
 // runGeminiCLIStream runs one task through `gemini -p` and folds stream-json
 // into a Result. Time bounds follow the other CLI legs.
 func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer, target *ModelTarget) (result Result, runErr error) {
+	return runGeminiCLIStreamLeg(LegGeminiCLI, dir, task, base, ceil, onDelta, onStatus, steer, target)
+}
+
+// runGeminiCLIStreamLeg is runGeminiCLIStream for any leg on the Gemini CLI
+// transport: the leg picks the model (geminiLegModel) and owns the run's
+// rate-limit, login and stop records.
+func runGeminiCLIStreamLeg(leg Leg, dir, task string, base, ceil time.Duration, onDelta, onStatus func(string), steer *Steer, target *ModelTarget) (result Result, runErr error) {
 	if IsReadOnlyTurn(task) {
 		return Result{}, fmt.Errorf("gemini cli does not enforce the remote read-only tool policy")
 	}
@@ -249,11 +270,11 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 		ctx, cancel, prog, capped = progressCtx(base, ceil)
 		defer cancel()
 	}
-	ctx, stopped, detachStop := interruptible(ctx, steer, LegGeminiCLI)
+	ctx, stopped, detachStop := interruptible(ctx, steer, leg)
 	defer detachStop()
-	cmd := exec.CommandContext(ctx, geminiBin(), geminiCLICmdArgs(task, target)...)
+	cmd := exec.CommandContext(ctx, geminiBin(), geminiCLICmdArgs(task, target, leg)...)
 	cmd.Dir = dir
-	cmd.Env = geminiCLIEnv(os.Environ(), task, steerTaskOf(steer))
+	cmd.Env = geminiCLIEnv(os.Environ(), task, steerTaskOf(steer), leg)
 	if target != nil {
 		home, cleanup, err := geminiThinkingHome(*target)
 		if err != nil {
@@ -400,14 +421,14 @@ func runGeminiCLIStream(dir, task string, base, ceil time.Duration, onDelta, onS
 		return Result{}, fmt.Errorf("gemini -p did not finish within %s%s: %w", time.Since(start).Round(time.Second), why, ErrWorkerTimeout)
 	}
 	if haveFailed && waitErr != nil {
-		return Result{}, classifyGeminiCLIFailure(failed)
+		return Result{}, classifyGeminiCLIFailure(failed, leg)
 	}
 	if waitErr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return Result{}, classifyGeminiCLIFailure(msg)
+			return Result{}, classifyGeminiCLIFailure(msg, leg)
 		}
 		if haveFailed {
-			return Result{}, classifyGeminiCLIFailure(failed)
+			return Result{}, classifyGeminiCLIFailure(failed, leg)
 		}
 		return Result{}, fmt.Errorf("gemini -p: %w", waitErr)
 	}

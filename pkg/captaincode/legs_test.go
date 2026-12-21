@@ -820,7 +820,6 @@ func TestOpenRouterLegs(t *testing.T) {
 		LegDeepSeek: {"openrouter", "deepseek/deepseek-v4-pro"},
 		LegGemini:   {"openrouter", "google/gemini-3.7-flash"},
 		LegKimi:     {"openrouter", "moonshotai/kimi-k3.1-pro"},
-		LegCarbon:   {"openrouter", "google/gemini-4-carbon"},
 	} {
 		assert.True(t, KnownLeg(leg))
 		assert.Equal(t, want.Provider, legModels[leg].Provider)
@@ -841,7 +840,13 @@ func TestOpenRouterLegs(t *testing.T) {
 	assert.Equal(t, 20.0, specs[LegCarbon].PriceOut)
 	assert.Equal(t, 3.0, specs[LegNeon].PriceIn)
 	assert.Equal(t, 15.0, specs[LegNeon].PriceOut)
-	assert.Equal(t, "google/gemini-4-neon", specs[LegNeon].Model)
+	// Carbon and Neon left OpenRouter for the Gemini CLI on 2026-12-21.
+	assert.Equal(t, TransportGeminiCLI, specs[LegCarbon].Transport)
+	assert.Equal(t, TransportGeminiCLI, specs[LegNeon].Transport)
+	assert.Equal(t, "gemini-4-carbon", specs[LegCarbon].Model)
+	assert.Equal(t, "gemini-4-neon", specs[LegNeon].Model)
+	_, ok := qualityPriorDefaults[LegCarbon]
+	assert.True(t, ok, "carbon needs a cold-start prior")
 	assert.Equal(t, 1048576, specs[LegCarbon].Ctx)
 	assert.False(t, specs[LegCarbon].NamedOnly)
 	assert.True(t, specs[LegCarbon].Vision)

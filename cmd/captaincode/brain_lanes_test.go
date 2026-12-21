@@ -169,20 +169,20 @@ func TestComplexFrontierIncludesNewModelsAndHonorsAvailability(t *testing.T) {
 		captaincode.LegCodexCLI: true, captaincode.LegGrokMax: true,
 	}
 	// GPT-6.3 Astra at xhigh (59) leads the price band. Carbon is no longer
-	// frontier-class, Grok 4.7 at xhigh ($14.89 a task) is above the band,
-	// and Neon is capped at medium work until it has a record on long runs.
+	// frontier-class and Grok 4.7 at xhigh ($14.89 a task) is above the band.
+	// Neon (59) takes any complexity since it moved to the Gemini CLI
+	// (2026-12-21).
 	pick := b.frontierLead(task)
 	assert.Equal(t, captaincode.LegCodexCLI, pick.Leg)
 	assert.NotContains(t, pick.Band, captaincode.LegCarbon)
 	assert.NotContains(t, pick.Band, captaincode.LegGrokMax, "above the /frontier price band")
-	assert.NotContains(t, pick.Band, captaincode.LegNeon, "high-complexity work never reaches neon")
-	medium := "write a unit test for the ledger Save function"
-	require.Equal(t, captaincode.ClassMedium, captaincode.TriageTask(medium).Class)
-	assert.Contains(t, b.frontierLead(medium).Band, captaincode.LegNeon, "medium work may")
+	assert.Contains(t, pick.Band, captaincode.LegNeon, "high-complexity work reaches neon")
 	b.ledger.Events = append(b.ledger.Events,
 		captaincode.Event{Leg: captaincode.LegCodexCLI, Outcome: "error"},
 		captaincode.Event{Leg: captaincode.LegCodexCLI, Outcome: "error"})
-	assert.Equal(t, captaincode.LegClaude, b.frontierLead(task).Leg, "a failing leader sits out: Opus 5.5 is next in the band")
+	assert.Equal(t, captaincode.LegNeon, b.frontierLead(task).Leg, "a failing leader sits out: Neon (59) is next in the band")
+	delete(b.allowed, captaincode.LegNeon)
+	assert.Equal(t, captaincode.LegClaude, b.frontierLead(task).Leg, "then Opus 5.5")
 	delete(b.allowed, captaincode.LegClaude)
 	assert.Equal(t, captaincode.LegCodexCLI, b.frontierLead(task).Leg, "the band never widens to grok-max: a failing leg beats a leg above the band")
 }

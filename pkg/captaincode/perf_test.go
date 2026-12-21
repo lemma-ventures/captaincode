@@ -11,7 +11,7 @@ import (
 func TestFrontierPoolIncludesCurrentModels(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir()) // exercise the compiled defaults independent of installed models
 	for leg, model := range map[Leg]string{
-		LegNeon:     "google/gemini-4-neon",
+		LegNeon:     "gemini-4-neon",
 		LegCodexCLI: "gpt-6-astra",
 		LegGrokMax:  "grok-4.7",
 	} {

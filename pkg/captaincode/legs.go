@@ -241,7 +241,9 @@ func idleWindow(longestGap time.Duration) time.Duration {
 }
 
 // legIdleFloor is a leg's own minimum idle window, for a model known to
-// think for minutes between steps. Gemini 4 Carbon on OpenRouter goes quiet
+// think for minutes between steps. It is a longer wait, not a cap: kept on
+// the Gemini CLI route (2026-12-21) because the model, not the route, thinks
+// for minutes. Gemini 4 Carbon on OpenRouter went quiet
 // for more than 90s after reading a large batch of files: five long runs were
 // killed 19-23 minutes in with nothing kept (11-14 Nov). The floor also raises
 // that leg's no-activity window, which otherwise caps the idle one.
@@ -750,7 +752,7 @@ func ModelIDAt(l Leg, effort Effort) string {
 	case TransportGrokCLI:
 		return grokCLIModel()
 	case TransportGeminiCLI:
-		return geminiCLIModel()
+		return geminiLegModel(l)
 	case TransportErgoCLI:
 		return ergoCLIModel()
 	}
@@ -807,7 +809,7 @@ func (d *OpencodeDispatcher) Run(leg Leg, task string) (res Result, err error) {
 	case TransportGrokCLI:
 		return runGrokCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportGeminiCLI:
-		return runGeminiCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
+		return runGeminiCLIStreamLeg(leg, d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportErgoCLI:
 		return runErgoCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportOpencodeShell:
@@ -2207,7 +2209,7 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		res, err := runGrokCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportGeminiCLI:
-		res, err := runGeminiCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
+		res, err := runGeminiCLIStreamLeg(leg, ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportErgoCLI:
 		res, err := runErgoCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)

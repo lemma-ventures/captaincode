@@ -120,7 +120,7 @@ func TestOpencodeFailedRunStillCarriesItsBill(t *testing.T) {
 		"ses_run": {assistantMsg(now, 0.70, 1000, 100, 0, 50000, 0)},
 	}, nil)
 	d := &OpencodeDispatcher{BaseURL: srv.URL, SessionID: "ses_run", Client: srv.Client()}
-	res, err := d.Run(LegCarbon, "do the work")
+	res, err := d.Run(LegKimi, "do the work")
 	require.Error(t, err)
 	assert.InDelta(t, 0.70, res.CostUSD, 1e-9)
 	assert.Equal(t, 51100, res.Tokens)
