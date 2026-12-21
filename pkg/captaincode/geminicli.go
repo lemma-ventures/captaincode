@@ -32,6 +32,48 @@ const geminiCarbonModel = "gemini-4-carbon"
 
 const geminiNeonModel = "gemini-4-neon"
 
+// geminiTopLevel is the highest thinking level each Gemini 4 model takes.
+// Probed through the CLI on 2026-12-21: both models accept LOW, MEDIUM,
+// HIGH and MAX; Neon accepts XHIGH, and Carbon refuses it ("Thinking level
+// XHIGH is not supported for this model"). AA scores each at these levels.
+// MAX is accepted but its effect is not measured, so it is not used.
+var geminiTopLevel = map[string]string{
+	geminiNeonModel:   "XHIGH",
+	geminiCarbonModel: "HIGH",
+}
+
+var geminiLevelOrder = []string{"LOW", "MEDIUM", "HIGH", "XHIGH"}
+
+// geminiLegTarget is the model and thinking level a carbon or neon run asks
+// for at a captain effort, capped at the model's own top level. Without it
+// the CLI sends no level for a model it does not know (its chat-base
+// profile) and the API picks one. nil when the effort is unset or the leg
+// is pinned to a model whose levels were not probed.
+func geminiLegTarget(leg Leg, effort Effort) *ModelTarget {
+	model := geminiLegModel(leg)
+	top, ok := geminiTopLevel[model]
+	if !ok {
+		return nil
+	}
+	level := ""
+	switch effort {
+	case EffortLow:
+		level = "LOW"
+	case EffortMedium:
+		level = "MEDIUM"
+	case EffortHigh:
+		level = "HIGH"
+	case EffortXHigh, EffortMax:
+		level = top
+	default:
+		return nil
+	}
+	if slices.Index(geminiLevelOrder, level) > slices.Index(geminiLevelOrder, top) {
+		level = top
+	}
+	return &ModelTarget{Model: model, Effort: level}
+}
+
 // geminiCLIModel is CAPTAIN_GEMINI_CLI_MODEL, else the registry value.
 // "auto" means the CLI's own default: captain does not pass -m.
 func geminiCLIModel() string { return geminiLegModel(LegGeminiCLI) }

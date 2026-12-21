@@ -809,7 +809,7 @@ func (d *OpencodeDispatcher) Run(leg Leg, task string) (res Result, err error) {
 	case TransportGrokCLI:
 		return runGrokCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportGeminiCLI:
-		return runGeminiCLIStreamLeg(leg, d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
+		return runGeminiCLIStreamLeg(leg, d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, geminiLegTarget(leg, d.Effort))
 	case TransportErgoCLI:
 		return runErgoCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportOpencodeShell:
@@ -2209,6 +2209,9 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		res, err := runGrokCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportGeminiCLI:
+		if target == nil {
+			target = geminiLegTarget(leg, ws.Effort) // carbon and neon think at the run's effort
+		}
 		res, err := runGeminiCLIStreamLeg(leg, ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportErgoCLI:
