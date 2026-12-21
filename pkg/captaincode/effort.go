@@ -78,7 +78,7 @@ func EffortCeiling() Effort {
 func DecideEffort(prefer string, class Class, leg Leg, irreversible bool, attempt int) Effort {
 	switch prefer {
 	case "frontier":
-		return climb(TierEffort(prefer, class), irreversible, attempt, EffortMax)
+		return climb(TierEffort(prefer, class), irreversible, attempt, EffortXHigh)
 	case "quality", "q", "best":
 		return climb(TierEffort(prefer, class), irreversible, attempt, EffortHigh)
 	case "save", "cheap":
@@ -118,17 +118,17 @@ const EffortDefault Effort = "default"
 // TierEffort is a tier's effort for a task of this class. The tier names
 // the model; the class says how hard it thinks. /frontier on a one-line fix
 // ran Opus 5.5 at max for minutes (2026-10-10): the same model at high does
-// that work. /frontier: trivial high, medium xhigh, high max. /quality:
-// trivial medium, else high - xhigh is frontier settings. CAPTAIN_TIER_EFFORT=0
-// keeps the fixed max and high.
+// that work. /frontier: trivial high, else xhigh. /quality: trivial medium,
+// else high - xhigh is frontier settings. CAPTAIN_TIER_EFFORT=0 keeps the
+// fixed xhigh and high.
 func TierEffort(prefer string, class Class) Effort {
 	fixed := os.Getenv("CAPTAIN_TIER_EFFORT") == "0"
 	switch prefer {
 	case "frontier":
-		if fixed || class == ClassHigh {
-			return EffortMax
-		}
-		if class == ClassTrivial {
+		// xhigh is the top: max effort is /max's (2026-12-21). Opus 5.5 at
+		// max cost $32 a run against $17 at xhigh in our ledger, for one
+		// AA index point (55 against 54).
+		if !fixed && class == ClassTrivial {
 			return EffortHigh
 		}
 		return EffortXHigh

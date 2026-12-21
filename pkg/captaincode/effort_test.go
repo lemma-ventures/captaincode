@@ -10,7 +10,7 @@ import (
 
 func TestEffortFollowsThePreferenceThenTheDifficulty(t *testing.T) {
 	assert.Equal(t, EffortHigh, EffortFor("frontier", ClassTrivial), "/frontier: the frontier model, at the effort the task needs")
-	assert.Equal(t, EffortMax, EffortFor("frontier", ClassHigh))
+	assert.Equal(t, EffortXHigh, EffortFor("frontier", ClassHigh), "max is /max's since 2026-12-21")
 	assert.Equal(t, EffortMedium, EffortFor("quality", ClassTrivial))
 	assert.Equal(t, EffortLow, EffortFor("speed", ClassHigh))
 	assert.Equal(t, EffortLow, EffortFor("save", ClassHigh))

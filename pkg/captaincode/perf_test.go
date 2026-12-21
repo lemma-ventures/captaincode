@@ -11,7 +11,7 @@ import (
 func TestFrontierPoolIncludesCurrentModels(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir()) // exercise the compiled defaults independent of installed models
 	for leg, model := range map[Leg]string{
-		LegCarbon:   "google/gemini-4-carbon",
+		LegNeon:     "google/gemini-4-neon",
 		LegCodexCLI: "gpt-6-astra",
 		LegGrokMax:  "grok-4.7",
 	} {
@@ -33,12 +33,12 @@ func TestFrontierRankingKeepsNewModelsWhenCachePredatesRelease(t *testing.T) {
 	require.NoError(t, SetPerfModels(perfFeedBefore()))
 	PerfResetToSnapshot()
 	require.True(t, LoadPerfCache())
-	for leg, want := range map[Leg]float64{LegCarbon: 60} {
+	for leg, want := range map[Leg]float64{LegNeon: 59, LegCarbon: 55} {
 		row, ok := PerfFor(leg)
 		require.True(t, ok, "%s keeps its compiled score when absent from an old cache", leg)
 		assert.Equal(t, want, row.Perf)
 	}
-	assert.Equal(t, LegCarbon, FrontierLegs()[0])
+	assert.Equal(t, LegNeon, FrontierLegs()[0])
 }
 
 func TestFrontierRankingUsesLiveScores(t *testing.T) {
@@ -101,15 +101,17 @@ func TestCarbonDoesNotUpgradeTheFlashLeg(t *testing.T) {
 
 func TestFrontierLegsAreRankedByPerf(t *testing.T) {
 	fl := FrontierLegs()
-	require.Equal(t, []Leg{LegCarbon, LegClaude, LegCodexCLI, LegGrokMax}, fl)
+	require.Equal(t, []Leg{LegCodexCLI, LegNeon, LegClaude, LegGrokMax}, fl)
+	band := FrontierBandLegs()
+	require.Equal(t, []Leg{LegCodexCLI, LegNeon, LegClaude}, band, "grok-max (Grok 4.7 at xhigh, $14.89 a task) is above the price band")
 	chain := FrontierChain(LegFrontier)
 	assert.Equal(t, LegClaude, chain[0], "the tier closed, not the CLI: claude at standard settings leads whatever the index says")
-	assert.ElementsMatch(t, fl, chain[:len(fl)], "the chain opens with the frontier legs")
+	assert.ElementsMatch(t, band, chain[:len(band)], "the chain opens with the frontier legs inside the band")
 	assert.NotContains(t, chain, LegFrontier)
-	assert.Equal(t, LegCarbon, FrontierChain(LegClaude)[0], "claude itself failed: the next frontier leg by index")
-	assert.Equal(t, LegCodex, chain[len(fl)], "then the next most capable model by index - GPT-6 Sol, on the 5.6 Sol row (47) until AA scores it")
-	assert.Equal(t, LegGLM, chain[len(fl)+1], "then the best open-weights one")
-	assert.Equal(t, LegGPTOSS, chain[len(chain)-1], "gpt-oss-120b ranks under the free leg's nemotron on the compiled index")
+	assert.Equal(t, LegCodexCLI, FrontierChain(LegClaude)[0], "claude itself failed: the next frontier leg by index")
+	assert.Equal(t, LegCodex, chain[len(band)], "then the next most capable model by index")
+	assert.Equal(t, LegGLM, chain[len(band)+1], "then the best open-weights one")
+	assert.Equal(t, []Leg{LegGrokMax, LegCarbon}, chain[len(chain)-2:], "legs above the band come last")
 	assert.NotContains(t, FrontierChain(LegClaude), LegClaude, "the failed leg is left out")
 }
 

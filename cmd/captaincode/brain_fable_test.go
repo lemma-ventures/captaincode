@@ -27,9 +27,11 @@ func (s *statusLog) all() string {
 	return strings.Join(s.lines, "\n")
 }
 
-// Fable 5.2 runs on the claude leg for high-complexity work at max effort,
-// and nowhere else (fable.go).
+// With CAPTAIN_FABLE=1, Fable 5.2 runs on the claude leg for high-complexity
+// work at max effort, and nowhere else (fable.go). Unset, it never runs on
+// its own: /max and /fable run it (2026-12-21).
 func TestFableRunsForHighComplexityAtMaxEffort(t *testing.T) {
+	t.Setenv("CAPTAIN_FABLE", "1")
 	b := teamBrain()
 	b.allowed = map[captaincode.Leg]bool{captaincode.LegClaude: true}
 	b.frontierFn = func(prompt string, onDelta, onStatus func(string)) (captaincode.Result, error) {
@@ -46,6 +48,13 @@ func TestFableRunsForHighComplexityAtMaxEffort(t *testing.T) {
 	_, _, err = b.runWorkerRerouted(ws, captaincode.LegFrontier, "tidy the README", nil, st.add, "")
 	require.NoError(t, err)
 	assert.NotContains(t, st.all(), "fable", "medium work stays on Opus")
+
+	t.Setenv("CAPTAIN_FABLE", "")
+	st = statusLog{}
+	ws.Class = captaincode.ClassHigh
+	_, _, err = b.runWorkerRerouted(ws, captaincode.LegFrontier, "prove the invariants", nil, st.add, "")
+	require.NoError(t, err)
+	assert.NotContains(t, st.all(), "fable", "off by default: Fable is /max's")
 }
 
 // A Fable limit reruns the same turn on Opus and keeps Fable closed.
@@ -84,11 +93,12 @@ func TestFableLimitReadsTheSpendCap(t *testing.T) {
 	assert.False(t, fableLimit(&captaincode.RateLimitError{Msg: "You've hit your session limit · resets 2:50am"}), "an account window is the reroute net's")
 }
 
-// The frontier lane scores claude as Fable on high-complexity work, so it
-// leads; with Fable closed it still leads as Opus, since Carbon is capped at
-// medium work (its long runs failed with nothing kept, 11-14 Nov).
+// With CAPTAIN_FABLE=1 the frontier lane scores claude as Fable on
+// high-complexity work, so it leads; with Fable closed GPT-6.3 Astra (59)
+// leads Opus (55). Carbon is no longer frontier-class.
 func TestFrontierLaneScoresClaudeAsFable(t *testing.T) {
 	t.Setenv("CAPTAIN_LANES", "1")
+	t.Setenv("CAPTAIN_FABLE", "1")
 	b := teamBrain()
 	b.allowed = map[captaincode.Leg]bool{captaincode.LegCarbon: true, captaincode.LegClaude: true,
 		captaincode.LegCodexCLI: true, captaincode.LegGrokMax: true}
@@ -98,7 +108,19 @@ func TestFrontierLaneScoresClaudeAsFable(t *testing.T) {
 	assert.Contains(t, pick.Reason, "on fable-5.2")
 	b.ledger.Cooldowns[captaincode.FableCooldownKey] = time.Now().Add(time.Hour)
 	pick = b.frontierLead(task)
-	assert.Equal(t, captaincode.LegClaude, pick.Leg, "Fable closed: claude as Opus (59); Carbon (60) is capped at medium work")
+	assert.Equal(t, captaincode.LegCodexCLI, pick.Leg, "Fable closed: Astra at xhigh (59) leads Opus (55)")
+	assert.NotContains(t, pick.Reason, "fable")
+}
+
+// By default the lane never scores claude as Fable: Fable is above the
+// /frontier price band (frontier_band.go).
+func TestFrontierLaneDoesNotScoreClaudeAsFableByDefault(t *testing.T) {
+	t.Setenv("CAPTAIN_LANES", "1")
+	t.Setenv("CAPTAIN_FABLE", "")
+	b := teamBrain()
+	b.allowed = map[captaincode.Leg]bool{captaincode.LegClaude: true, captaincode.LegCodexCLI: true}
+	pick := b.frontierLead("audit the security architecture and prove the concurrency invariants")
+	assert.Equal(t, captaincode.LegCodexCLI, pick.Leg)
 	assert.NotContains(t, pick.Reason, "fable")
 }
 

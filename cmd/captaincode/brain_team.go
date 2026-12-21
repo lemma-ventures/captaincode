@@ -872,7 +872,7 @@ func frontierDecision(task string, pick captaincode.LanePick) captaincode.Decisi
 	tr := captaincode.TriageTask(task)
 	d := captaincode.Decision{
 		Class: tr.Class, Domain: tr.Domain, Chosen: pick.Leg, Rationale: pick.Reason,
-		Path: captaincode.PathLane, Shape: captaincode.ShapeSolo, Effort: captaincode.EffortMax,
+		Path: captaincode.PathLane, Shape: captaincode.ShapeSolo, Effort: captaincode.TierEffort("frontier", tr.Class),
 		Policy: captaincode.Policy{Name: "frontier-lane"}, Attempt: 1,
 		Propensities: map[captaincode.Leg]float64{pick.Leg: 1},
 	}

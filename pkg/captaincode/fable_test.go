@@ -19,15 +19,17 @@ func TestFableIsAClaudeModelNotALeg(t *testing.T) {
 	assert.Equal(t, "fable-5.2", ModelShort("claude-fable-5-2"), "the run line reads claude-cli:fable-5.2")
 	p, ok := FablePerf()
 	require.True(t, ok)
-	assert.Equal(t, 65.0, p, "the compiled snapshot of 2026-11-10")
+	assert.Equal(t, 62.0, p, "the compiled snapshot of 2026-12-21 (AA v5.1)")
 }
 
 func TestFableForVeryHighComplexityOnly(t *testing.T) {
+	assert.False(t, FableFor(ClassHigh, EffortMax), "off by default since 2026-12-21: /max and /fable run Fable")
+	t.Setenv("CAPTAIN_FABLE", "1")
 	assert.True(t, FableFor(ClassHigh, EffortMax))
 	assert.False(t, FableFor(ClassHigh, EffortXHigh), "below max stays on Opus")
 	assert.False(t, FableFor(ClassMedium, EffortMax), "a medium task at max stays on Opus")
 	t.Setenv("CAPTAIN_FABLE", "0")
-	assert.False(t, FableFor(ClassHigh, EffortMax), "CAPTAIN_FABLE=0 turns the automatic pick off")
+	assert.False(t, FableFor(ClassHigh, EffortMax), "CAPTAIN_FABLE=0 keeps it off")
 }
 
 func TestFableWord(t *testing.T) {

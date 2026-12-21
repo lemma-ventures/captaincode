@@ -18,7 +18,7 @@ Everything below narrows or steers that.
 | `/<leg>-cli` `/<leg>-openrouter` `/<leg>-opencode` | The same leg, named by its route: `-cli` is the vendor's own CLI on this host, `-openrouter` is opencode through OpenRouter, `-opencode` is opencode on the provider's own credential. `/claude-cli` is `/claude`, `/luna-cli` is `/luna`, `/grok-opencode` is `/grok`, `/deepseek-openrouter` is `/deepseek`. A leg whose id already names its route (`/codex-cli`) has no second word. Words appear in the TUI after `captain init` |
 | `/grok-cli` | Named-only route: Grok Build (`grok -p`, its own `grok login`). `/codex`, `/luna` and `/codex-cli` all run through the Codex CLI on its ChatGPT login (10 November 2026). `CAPTAIN_GROK_CLI_MODEL` and `CAPTAIN_GROK_CLI_EFFORT` pin the CLI model and effort |
 | `/frontier /fable <task>` · `/claude-cli /fable <task>` | Claude Fable 5.2 on the claude leg for this turn, through the local `claude -p` login. A bare `/fable` reads as `/claude /fable` |
-| `/frontier <task>` | Carbon, Claude (Opus, or Fable on high-complexity work), Astra and Grok 4.7 form the pool. High-complexity work uses the highest-performance eligible leg at max effort. Other work can share the lane at high or xhigh effort. `/frontier /codex …` pins that leg instead. See the unreleased update below |
+| `/frontier <task>` | The legs inside the price band form the pool: Astra, Gemini 4 Neon and Claude Opus 5.5 on the 21 December 2026 index. High-complexity work uses the highest-performance eligible leg at xhigh. Other work can share the lane at high or xhigh effort. Max effort, Fable 5.2 and Carbon are `/max`'s. `/frontier /codex …` pins that leg instead. See the unreleased update below |
 | `/team <task>` | The director plans an ensemble on one task and reviews it into one answer |
 | `/team /quality <task>` / `/team /frontier <task>` / `/team /codex-cli …` | Bind the ensemble to the best-rated legs, or make one member binding; the director fills the rest |
 | `/team /openshell <task>` | Sandbox-only team: the tool-less director splits the task into 1-4 assignments that run as one parallel OpenShell stage (experimental; see [CONFIGURATION](CONFIGURATION.md#openshell-workers)) |
@@ -39,8 +39,9 @@ The shared opencode list is: `/agents`, `/clear`, `/compact` (`/summarize`), `/c
 OpenRouter and joins `/frontier`. High-complexity frontier tasks select by
 performance before rotation or speed. Since 14 November, Carbon takes medium
 work at most; `/carbon` still forces it. Fable 5.2 is a model of the claude leg,
-not a leg: captain runs it for high-complexity work at max effort, and the
-run line reads `claude-cli:fable-5.2@effort:max`. A Fable limit or the spend
+not a leg: `/max /claude-cli` and `/fable` run it (captain picked it on its
+own for high-complexity work until 21 December 2026), and the run line reads
+`claude-cli:fable-5.2@effort:max`. A Fable limit or the spend
 cap reruns the turn on Opus and keeps Fable closed until it resets.
 
 Other frontier work, `/quality` and `/save` can share turns among eligible

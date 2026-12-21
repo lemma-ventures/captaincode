@@ -246,7 +246,7 @@ func idleWindow(longestGap time.Duration) time.Duration {
 // killed 19-23 minutes in with nothing kept (11-14 Nov). The floor also raises
 // that leg's no-activity window, which otherwise caps the idle one.
 func legIdleFloor(leg Leg) time.Duration {
-	if leg == LegCarbon {
+	if leg == LegCarbon || leg == LegNeon { // Neon: the same Gemini 4 family, until its own runs say otherwise
 		return 5 * time.Minute
 	}
 	return 0
@@ -2347,13 +2347,13 @@ func frontierModelID() string {
 func frontierCmdConfig(effort Effort) (args []string, env []string) {
 	model := FrontierModel()
 	// Effort, not a raw token budget: claude -p exposes low|medium|high|xhigh|max.
-	// /frontier is the request's effort (max - the user asked for the ceiling,
-	// 2026-09-13; xhigh had been the deliberate second-to-best until then);
+	// /frontier is the request's effort, xhigh when it names none (max from
+	// 2026-09-13 to 2026-12-21; max is /max's now, frontier_band.go);
 	// CAPTAIN_FRONTIER_EFFORT pins it.
 	flag := os.Getenv("CAPTAIN_FRONTIER_EFFORT")
 	if flag == "" {
 		if effort == "" {
-			effort = EffortMax
+			effort = EffortXHigh
 		}
 		flag = effort.ClaudeFlag()
 	}

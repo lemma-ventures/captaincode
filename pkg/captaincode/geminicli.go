@@ -30,6 +30,8 @@ import (
 
 const geminiCarbonModel = "gemini-4-carbon"
 
+const geminiNeonModel = "gemini-4-neon"
+
 // geminiCLIModel is CAPTAIN_GEMINI_CLI_MODEL, else the registry value.
 // "auto" means the CLI's own default: captain does not pass -m.
 func geminiCLIModel() string {

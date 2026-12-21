@@ -42,7 +42,7 @@ func TestFrontierIsTheTopRankedJudge(t *testing.T) {
 	require.True(t, ok)
 	c := DirectorCandidates()
 	assert.Equal(t, c[0].Leg, pick.Leg)
-	assert.Equal(t, LegCarbon, pick.Leg, "Gemini 4 Carbon ranks first in the compiled frontier scores")
+	assert.Equal(t, LegNeon, pick.Leg, "Gemini 4 Neon (59) ranks first among the directors in the compiled frontier scores; Carbon (55) fell behind it")
 	assert.Contains(t, pick.Reason, "ranks first")
 }
 

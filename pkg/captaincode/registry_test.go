@@ -19,7 +19,7 @@ func TestRegistryDefaultsReproduceTheLadder(t *testing.T) {
 	t.Setenv("CAPTAIN_GLM_PROVIDER", "")
 	_, err := LoadRegistry(filepath.Join(t.TempDir(), "none.json"))
 	require.NoError(t, err)
-	assert.Equal(t, []Leg{LegLocal, LegJev, LegGrokCLI, LegGeminiCLI, LegErgo, LegOpenShell, LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegClaude, LegCarbon}, AllLegs)
+	assert.Equal(t, []Leg{LegLocal, LegJev, LegGrokCLI, LegGeminiCLI, LegErgo, LegOpenShell, LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegNeon, LegClaude, LegCarbon}, AllLegs)
 	assert.False(t, ServesTasks(LegLocal), "the local helper cannot take coding tasks")
 	assert.False(t, AutoRoutes(LegLocal), "the local helper is never an automatic worker")
 	assert.NotContains(t, Rungs, LegLocal)
@@ -299,9 +299,12 @@ func TestMatchAAPrefersExactSlugThenBaseVariant(t *testing.T) {
 		{Slug: "claude-opus-5-5", Name: "Claude Opus 5.5 (Adaptive Reasoning, Max Effort)", CodingIndex: 90, IntelligenceIndex: 60},
 		{Slug: "claude-opus-5-5-xhigh", Name: "Claude Opus 5.5 (Adaptive Reasoning, Xhigh Effort)", CodingIndex: 89, IntelligenceIndex: 59},
 	}
-	m, ok := MatchAA(models, LegCodexCLI)
+	m, ok := MatchAA(append(models, AAModel{Slug: "gpt-6-3-astra-xhigh", Name: "GPT-6.3 Astra (Xhigh)", IntelligenceIndex: 59}), LegCodexCLI)
 	require.True(t, ok)
-	assert.Equal(t, "gpt-6-astra-xhigh", m.Slug, "the registry's exact slug - the variant the leg actually runs")
+	assert.Equal(t, "gpt-6-3-astra-xhigh", m.Slug, "the registry's exact slug - the variant the leg actually runs")
+	m, ok = MatchAA(models, LegCodexCLI)
+	require.True(t, ok)
+	assert.Equal(t, "gpt-6-astra", m.Slug, "a feed without 6.3 reads an earlier Astra, base variant first")
 	m, ok = MatchAA(models, LegClaude)
 	require.True(t, ok)
 	assert.Equal(t, "claude-opus-5-5", m.Slug)

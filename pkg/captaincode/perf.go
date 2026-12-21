@@ -28,21 +28,25 @@ import (
 var perfDefaultJSON []byte
 
 type perfFile struct {
-	Source       string `json:"source"`
-	SnapshotDate string `json:"snapshot_date"`
-	FetchedAt    string `json:"fetched_at,omitempty"`
-	Models       []struct {
-		Name         string  `json:"name"`
-		Slug         string  `json:"slug"`
-		Creator      string  `json:"creator"`
-		Released     string  `json:"released"`
-		Intelligence float64 `json:"intelligence"`
-		Coding       float64 `json:"coding"`
-		Math         float64 `json:"math"`
-		PriceIn      float64 `json:"price_in"`
-		PriceOut     float64 `json:"price_out"`
-		TPS          float64 `json:"tps"`
-	} `json:"models"`
+	Source       string        `json:"source"`
+	SnapshotDate string        `json:"snapshot_date"`
+	FetchedAt    string        `json:"fetched_at,omitempty"`
+	Models       []perfFileRow `json:"models"`
+}
+
+// perfFileRow is one cached or compiled feed row.
+type perfFileRow struct {
+	Name         string  `json:"name"`
+	Slug         string  `json:"slug"`
+	Creator      string  `json:"creator"`
+	Released     string  `json:"released"`
+	Intelligence float64 `json:"intelligence"`
+	Coding       float64 `json:"coding"`
+	Math         float64 `json:"math"`
+	PriceIn      float64 `json:"price_in"`
+	PriceOut     float64 `json:"price_out"`
+	TPS          float64 `json:"tps"`
+	CostPerTask  float64 `json:"cost_per_task,omitempty"` // AA's Intelligence Index cost per task, USD
 }
 
 func (f perfFile) rows() []AAModel {
@@ -50,7 +54,7 @@ func (f perfFile) rows() []AAModel {
 	for _, m := range f.Models {
 		out = append(out, AAModel{Name: m.Name, Slug: m.Slug, Creator: m.Creator, Released: m.Released,
 			IntelligenceIndex: m.Intelligence, CodingIndex: m.Coding, MathIndex: m.Math,
-			PriceIn: m.PriceIn, PriceOut: m.PriceOut, TokensPerSecond: m.TPS})
+			PriceIn: m.PriceIn, PriceOut: m.PriceOut, TokensPerSecond: m.TPS, IndexCostPerTask: m.CostPerTask})
 	}
 	return out
 }
@@ -59,18 +63,8 @@ func perfFileOf(models []AAModel, source string, at time.Time) perfFile {
 	var f perfFile
 	f.Source, f.FetchedAt = source, at.UTC().Format(time.RFC3339)
 	for _, m := range models {
-		f.Models = append(f.Models, struct {
-			Name         string  `json:"name"`
-			Slug         string  `json:"slug"`
-			Creator      string  `json:"creator"`
-			Released     string  `json:"released"`
-			Intelligence float64 `json:"intelligence"`
-			Coding       float64 `json:"coding"`
-			Math         float64 `json:"math"`
-			PriceIn      float64 `json:"price_in"`
-			PriceOut     float64 `json:"price_out"`
-			TPS          float64 `json:"tps"`
-		}{m.Name, m.Slug, m.Creator, m.Released, m.IntelligenceIndex, m.CodingIndex, m.MathIndex, m.PriceIn, m.PriceOut, m.TokensPerSecond})
+		f.Models = append(f.Models, perfFileRow{m.Name, m.Slug, m.Creator, m.Released, m.IntelligenceIndex, m.CodingIndex, m.MathIndex,
+			m.PriceIn, m.PriceOut, m.TokensPerSecond, m.IndexCostPerTask})
 	}
 	return f
 }
@@ -305,10 +299,34 @@ func FrontierChainFor(failed Leg, r Requirements) []Leg {
 	if failed == LegFrontier {
 		add(FilterCapable([]Leg{LegClaude}, r))
 	}
+	// The price band holds on failover too: among the legs that can serve
+	// the task, the ones inside the band go first and a leg above it (an
+	// auto-added Fable on OpenRouter) only after every one of them. The
+	// capability floor still comes first: a blind leg never precedes a
+	// leg that can see the screenshot.
+	band := FrontierBandLegs()
+	all := RankByPerf(AllLegs)
+	add(FilterCapable(band, r))
+	add(FilterCapable(withinBand(all), r))
 	add(FilterCapable(FrontierLegs(), r))
-	add(FilterCapable(RankByPerf(AllLegs), r))
+	add(FilterCapable(all, r))
+	add(band)
+	add(withinBand(all))
 	add(FrontierLegs())
-	add(RankByPerf(AllLegs))
+	add(all)
+	return out
+}
+
+// FrontierBandLegs is FrontierLegs inside the /frontier price band.
+func FrontierBandLegs() []Leg { return withinBand(FrontierLegs()) }
+
+func withinBand(legs []Leg) []Leg {
+	var out []Leg
+	for _, l := range legs {
+		if InFrontierBand(l) {
+			out = append(out, l)
+		}
+	}
 	return out
 }
 
@@ -408,6 +426,12 @@ func AutoAddFrontierLegsFromFeed() []Leg {
 		if isEffortVariant(sl) {
 			continue
 		}
+		// An auto-added leg joins /frontier, so it must sit in the price
+		// band: claude-fable-5-2 would come back as a "fable" leg on
+		// OpenRouter at $18 a task (frontier_band.go).
+		if !ModelInFrontierBand(models, m) {
+			continue
+		}
 		id := shortLegID(sl, m.Creator)
 		if id == "" || reservedLegName(id) {
 			continue
@@ -453,6 +477,8 @@ func shortLegID(slug, creator string) string {
 		return "fable"
 	case strings.Contains(s, "carbon"):
 		return "carbon"
+	case strings.Contains(s, "neon"):
+		return "neon"
 	case strings.Contains(s, "opus"):
 		return "opus"
 	}

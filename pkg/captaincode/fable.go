@@ -4,16 +4,17 @@ package captaincode
 // through the same claude -p login, on the claude-cli row of the sidebar,
 // and shows on the run line (claude-cli:fable-5.2@effort:max).
 //
-// Captain picks it for high-complexity work at max effort - the /frontier
-// configuration of the claude leg on a task the triage rates high. Anything
-// else stays on Opus (or Sonnet at low effort). /fable after /frontier or
+// With CAPTAIN_FABLE=1 Captain picks it for high-complexity work at max
+// effort. Anything else stays on Opus (or Sonnet at low effort). /fable after /frontier or
 // /claude-cli pins it for one turn; a bare /fable reads as /claude /fable.
 //
 // Fable is metered on the extra-usage spend cap: on 2026-09-22 "You've hit
 // your monthly spend limit" refused /frontier 41 times in three days while
 // opus answered. A Fable run refused by a limit reruns the same turn on Opus
 // and keeps Fable closed (FableCooldownKey) until the limit resets.
-// CAPTAIN_FABLE=0 turns the automatic pick off; /fable still works.
+// The automatic pick is off by default since 2026-12-21: /frontier is a
+// price band (frontier_band.go) and Fable sits above it; /max and /fable
+// still run it. CAPTAIN_FABLE=1 turns the automatic pick back on.
 
 import (
 	"os"
@@ -37,8 +38,9 @@ func FableModel() string {
 	return "claude-fable-5-2"
 }
 
-// FableAuto reports whether captain may pick Fable on its own.
-func FableAuto() bool { return strings.TrimSpace(os.Getenv("CAPTAIN_FABLE")) != "0" }
+// FableAuto reports whether captain may pick Fable on its own: only when
+// CAPTAIN_FABLE=1.
+func FableAuto() bool { return strings.TrimSpace(os.Getenv("CAPTAIN_FABLE")) == "1" }
 
 // FableFor reports whether the claude leg runs Fable automatically: a
 // high-complexity task at max effort.

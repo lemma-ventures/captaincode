@@ -161,46 +161,49 @@ func TestComplexFrontierChoosesPerformanceBeforeRotationAndTime(t *testing.T) {
 
 func TestComplexFrontierIncludesNewModelsAndHonorsAvailability(t *testing.T) {
 	t.Setenv("CAPTAIN_LANES", "1")
-	t.Setenv("CAPTAIN_FABLE", "0") // claude as Opus; Fable's ranking is TestFrontierLaneScoresClaudeAsFable
+	t.Setenv("CAPTAIN_FABLE", "") // claude as Opus; Fable's ranking is TestFrontierLaneScoresClaudeAsFable
 	b := teamBrain()
 	task := "audit the security architecture and prove the concurrency invariants"
-	carbon := captaincode.LegCarbon
 	b.allowed = map[captaincode.Leg]bool{
-		carbon: true, captaincode.LegClaude: true,
+		captaincode.LegCarbon: true, captaincode.LegNeon: true, captaincode.LegClaude: true,
 		captaincode.LegCodexCLI: true, captaincode.LegGrokMax: true,
 	}
-	// Carbon tops the scores but is capped at medium work: its long runs
-	// stalled or hit Google's 400 with nothing kept (11-14 Nov).
+	// GPT-6.3 Astra at xhigh (59) leads the price band. Carbon is no longer
+	// frontier-class, Grok 4.7 at xhigh ($14.89 a task) is above the band,
+	// and Neon is capped at medium work until it has a record on long runs.
 	pick := b.frontierLead(task)
-	assert.Equal(t, captaincode.LegClaude, pick.Leg)
-	assert.NotContains(t, pick.Band, carbon, "high-complexity work never reaches carbon")
+	assert.Equal(t, captaincode.LegCodexCLI, pick.Leg)
+	assert.NotContains(t, pick.Band, captaincode.LegCarbon)
+	assert.NotContains(t, pick.Band, captaincode.LegGrokMax, "above the /frontier price band")
+	assert.NotContains(t, pick.Band, captaincode.LegNeon, "high-complexity work never reaches neon")
 	medium := "write a unit test for the ledger Save function"
 	require.Equal(t, captaincode.ClassMedium, captaincode.TriageTask(medium).Class)
-	assert.Contains(t, b.frontierLead(medium).Band, carbon, "medium work still may")
-	delete(b.allowed, carbon)
-	assert.Equal(t, captaincode.LegClaude, b.frontierLead(task).Leg)
+	assert.Contains(t, b.frontierLead(medium).Band, captaincode.LegNeon, "medium work may")
 	b.ledger.Events = append(b.ledger.Events,
-		captaincode.Event{Leg: captaincode.LegClaude, Outcome: "error"},
-		captaincode.Event{Leg: captaincode.LegClaude, Outcome: "error"})
-	assert.Equal(t, captaincode.LegCodexCLI, b.frontierLead(task).Leg)
+		captaincode.Event{Leg: captaincode.LegCodexCLI, Outcome: "error"},
+		captaincode.Event{Leg: captaincode.LegCodexCLI, Outcome: "error"})
+	assert.Equal(t, captaincode.LegClaude, b.frontierLead(task).Leg, "a failing leader sits out: Opus 5.5 is next in the band")
+	delete(b.allowed, captaincode.LegClaude)
+	assert.Equal(t, captaincode.LegCodexCLI, b.frontierLead(task).Leg, "the band never widens to grok-max: a failing leg beats a leg above the band")
 }
 
-func TestNewFrontierModelsDispatchAtMaxEffortWithContracts(t *testing.T) {
+func TestNewFrontierModelsDispatchAtXHighWithContracts(t *testing.T) {
 	t.Setenv("CAPTAIN_LANES", "1")
-	for _, leg := range []captaincode.Leg{captaincode.LegCarbon} {
+	for _, leg := range []captaincode.Leg{captaincode.LegNeon, captaincode.LegCarbon} {
 		t.Run(string(leg), func(t *testing.T) {
 			b := teamBrain()
 			b.allowed = map[captaincode.Leg]bool{leg: true}
 			b.runWorkerFn = func(got captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
 				assert.Equal(t, leg, got)
-				assert.Equal(t, captaincode.EffortMax, b.active.snapshot()[got].effort)
+				assert.Equal(t, captaincode.EffortXHigh, b.active.snapshot()[got].effort, "/frontier tops out at xhigh; max is /max's")
 				assert.Contains(t, prompt, deliverableContract)
 				assert.Contains(t, prompt, securityContract())
 				return got, captaincode.Result{Text: "The architecture checks pass.", DurationMs: 5}, nil
 			}
-			// Named: Carbon is capped at medium work, so high-complexity
-			// /frontier work reaches it only when the turn names it (a
-			// forced leg records no routing decision).
+			// Named: Neon and Carbon are capped at medium work (and Carbon
+			// left the frontier pool), so high-complexity /frontier work
+			// reaches them only when the turn names them (a forced leg
+			// records no routing decision).
 			body, err := json.Marshal(map[string]any{"model": "frontier", "stream": false,
 				"messages": []map[string]string{{"role": "user", "content": "/frontier /" + string(leg) + " audit the security architecture and prove the concurrency invariants"}}})
 			require.NoError(t, err)
