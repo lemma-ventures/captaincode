@@ -20,7 +20,7 @@ import (
 
 func TestDecideEffortRungs(t *testing.T) {
 	assert.Equal(t, EffortHigh, DecideEffort("frontier", ClassTrivial, LegClaude, false, 1), "/frontier on a trivial task: the frontier model at high")
-	assert.Equal(t, EffortMax, DecideEffort("frontier", ClassHigh, LegClaude, false, 1))
+	assert.Equal(t, EffortXHigh, DecideEffort("frontier", ClassHigh, LegClaude, false, 1), "max is /max's")
 	assert.Equal(t, EffortLow, DecideEffort("", ClassTrivial, LegGLM, false, 1))
 	assert.Equal(t, EffortMedium, DecideEffort("", ClassMedium, LegGLM, false, 1))
 	assert.Equal(t, EffortHigh, DecideEffort("", ClassHigh, LegGLM, false, 1), "high on a mid-tier leg thinks hard")
@@ -384,11 +384,12 @@ func TestABadQueueOrderFallsBackOnTheTypedOrder(t *testing.T) {
 func TestTierEffortFollowsTheClass(t *testing.T) {
 	assert.Equal(t, EffortHigh, TierEffort("frontier", ClassTrivial))
 	assert.Equal(t, EffortXHigh, TierEffort("frontier", ClassMedium))
-	assert.Equal(t, EffortMax, TierEffort("frontier", ClassHigh))
+	assert.Equal(t, EffortXHigh, TierEffort("frontier", ClassHigh), "xhigh is /frontier's top; max is /max's (2026-12-21)")
 	assert.Equal(t, EffortMedium, TierEffort("quality", ClassTrivial))
 	assert.Equal(t, EffortHigh, TierEffort("quality", ClassMedium))
 	assert.Equal(t, EffortHigh, TierEffort("quality", ClassHigh), "/quality never reaches frontier settings")
-	assert.Equal(t, EffortMax, DecideEffort("frontier", ClassMedium, LegClaude, true, 1), "irreversible work climbs a rung")
+	assert.Equal(t, EffortXHigh, DecideEffort("frontier", ClassTrivial, LegClaude, true, 1), "irreversible work climbs a rung")
+	assert.Equal(t, EffortXHigh, DecideEffort("frontier", ClassMedium, LegClaude, true, 1), "and stops at xhigh")
 	assert.Equal(t, EffortHigh, DecideEffort("quality", ClassTrivial, LegCursor, false, 2), "a retry climbs, up to high")
 	assert.Equal(t, EffortHigh, DecideEffort("quality", ClassHigh, LegCursor, true, 3), "capped at high")
 	for _, l := range []Leg{LegCodexCLI, LegGrokMax} {
@@ -396,6 +397,6 @@ func TestTierEffortFollowsTheClass(t *testing.T) {
 	}
 	assert.Equal(t, ModelIDAt(LegCursor, EffortHigh), ModelIDAt(LegCursor, TierEffort("quality", ClassMedium)))
 	t.Setenv("CAPTAIN_TIER_EFFORT", "0")
-	assert.Equal(t, EffortMax, TierEffort("frontier", ClassTrivial), "the fixed settings come back")
+	assert.Equal(t, EffortXHigh, TierEffort("frontier", ClassTrivial), "the fixed settings come back")
 	assert.Equal(t, EffortHigh, TierEffort("quality", ClassTrivial))
 }

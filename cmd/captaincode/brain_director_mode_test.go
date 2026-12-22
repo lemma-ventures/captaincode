@@ -44,7 +44,7 @@ func TestCaptainWordSwitchesTheDirector(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	b.chatCompletions(rec, captainReq("/captain frontier"))
-	assert.Equal(t, captaincode.LegCarbon, b.effectiveDirector(), "Carbon (60) tops the compiled frontier scores, above Opus 5.5 (59)")
+	assert.Equal(t, captaincode.LegClaude, b.effectiveDirector(), "Neon runs on the Gemini CLI, which cannot direct (2026-12-21): claude tops the legs that can")
 
 	rec = httptest.NewRecorder()
 	b.chatCompletions(rec, captainReq("/captain auto"))

@@ -33,7 +33,7 @@ func TestRosterRanksFrontierFirstAndFlagsUpgrades(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	assert.Equal(t, "snapshot", out.PerfSource, "no key in tests: the compiled snapshot")
 	require.NotEmpty(t, out.Legs)
-	assert.Equal(t, "carbon", out.Legs[0].Leg, "ranked by the compiled frontier scores")
+	assert.Equal(t, "codex-cli", out.Legs[0].Leg, "ranked by the compiled frontier scores: GPT-6.3 Astra at xhigh (59)")
 	assert.True(t, out.Legs[0].Frontier)
 	byLeg := map[string]rosterLeg{}
 	for _, l := range out.Legs {
@@ -41,8 +41,10 @@ func TestRosterRanksFrontierFirstAndFlagsUpgrades(t *testing.T) {
 		assert.NotEqual(t, "frontier", l.Leg, "the pseudo-leg is a mode, not a roster row")
 	}
 	assert.True(t, byLeg["grok-max"].Frontier)
-	assert.True(t, byLeg["carbon"].Frontier)
-	assert.Equal(t, 60.0, byLeg["carbon"].Perf)
+	assert.False(t, byLeg["carbon"].Frontier, "out of /frontier since 2026-12-21")
+	assert.Equal(t, 55.0, byLeg["carbon"].Perf)
+	assert.True(t, byLeg["neon"].Frontier)
+	assert.Equal(t, 59.0, byLeg["neon"].Perf)
 	// Harness × provenance (2026-10-03): a CLI by its name, a model opencode
 	// serves by family-provider. Two legs on one family and provider share it.
 	assert.Equal(t, "codex-cli", byLeg["codex-cli"].Label, "the CLI leg")
@@ -113,7 +115,7 @@ func TestPerfRefreshAnnouncesWhatTheFeedChanged(t *testing.T) {
 		texts += a.Text + "\n"
 	}
 	assert.Contains(t, texts, "new on the ranking: grok-4-8 (49)")
-	assert.Contains(t, texts, "⇡ grok-max: grok-4-8 (49) outscores grok-4-7 (35)", "a newer family member outscoring the pin is a ⇡ with what to do about it")
+	assert.Contains(t, texts, "⇡ grok-max: grok-4-8 (49) outscores grok-4-7 (34)", "a newer family member outscoring the pin is a ⇡ with what to do about it")
 	assert.Contains(t, texts, "captain upgrade --models")
 
 	b.acts = nil

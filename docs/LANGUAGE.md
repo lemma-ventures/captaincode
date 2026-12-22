@@ -210,7 +210,7 @@ Text with no head is routed ([ROUTING.md](ROUTING.md)). `/auto` asks for routing
 | `/deterministic` `/det` `/adi` | pool | Legs green in the Agentic Determinism Index only ([ADI.md](ADI.md)). |
 | `/noslop` | skill | The plain-writing rules for every worker of the turn. |
 | `/max` `/highest` | model | An optional CLI word selects Claude, Codex, Grok, Kiro or Gemini. Bare `/max` defaults to Codex. With no task, show the selection. With a task, dispatch it with the selected model and effort. Each repeat round resolves the pair again. Gemini requests `gemini-4-carbon` with `HIGH` thinking even when its local model picker omits Carbon. A catalog or login failure is returned for the named CLI. |
-| `/fable` | model | Claude Fable 5.2 on the claude leg for this turn (`/frontier /fable`, `/claude-cli /fable`). Alone it reads as `/claude /fable`. Captain also picks Fable for high-complexity work at max effort ([CONFIGURATION.md](CONFIGURATION.md)). |
+| `/fable` | model | Claude Fable 5.2 on the claude leg for this turn (`/frontier /fable`, `/claude-cli /fable`). Alone it reads as `/claude /fable`. `/max /claude-cli` runs it too. Captain no longer picks it on its own: it sits above the `/frontier` price band (`CAPTAIN_FABLE=1` brings the automatic pick back; [CONFIGURATION.md](CONFIGURATION.md)). |
 | `/skill rdkit,pymc` | skill | Stock the named synced skills for the turn, whatever the task's words select. A space after a comma ends the list. |
 
 ### 6.4 Workflows (Captain Workflow Language)

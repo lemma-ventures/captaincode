@@ -352,6 +352,17 @@ func TestTeamPrefer(t *testing.T) {
 // already rerouted to codex-cli; plain /frontier must too, and cool claude.
 func TestFrontierChat_ReroutesWhenClaudeIsRateLimited(t *testing.T) {
 	t.Setenv("CAPTAIN_WORKER_LOGS", "0")
+	// A feed where claude leads the band, so the first attempt is claude's.
+	// Opus 5.5 rows are AA v5.1's (2026-12-21): the plain slug is the model
+	// at its top effort (max), the -xhigh row is xhigh. The Astra row is the
+	// older GPT-6 Astra at xhigh (v5.0 score), which Opus outranks.
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(captaincode.PerfResetToSnapshot)
+	require.NoError(t, captaincode.SetPerfModels([]captaincode.AAModel{
+		{Slug: "claude-opus-5-5", Name: "Claude Opus 5.5 (Max)", IntelligenceIndex: 55, IndexCostPerTask: 12.22},
+		{Slug: "claude-opus-5-5-xhigh", Name: "Claude Opus 5.5 (Xhigh)", IntelligenceIndex: 54, IndexCostPerTask: 7.40},
+		{Slug: "gpt-6-3-astra-xhigh", Name: "GPT-6 Astra (Xhigh), stand-in", IntelligenceIndex: 52.5, IndexCostPerTask: 3.37},
+	}))
 	b := teamBrain()
 	b.allowed = map[captaincode.Leg]bool{captaincode.LegClaude: true, captaincode.LegCodexCLI: true}
 	b.frontierFn = func(task string, onDelta, onStatus func(string)) (captaincode.Result, error) {

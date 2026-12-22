@@ -4,7 +4,8 @@
 // (human-confirmed: nothing rewrites routing behavior silently).
 //
 // Key: CAPTAIN_AA_API_KEY (or AA_API_KEY) - free at artificialanalysis.ai
-// (Insights account → API key; rate limit 1000 req/day, we make 1 request).
+// (Insights account → API key; a free key has 100 requests a day, one fetch
+// reads every page of the list - 5 on 2026-12-21).
 package main
 
 import (
@@ -20,10 +21,32 @@ import (
 	"github.com/lemma-ventures/captaincode/pkg/captaincode"
 )
 
-const aaModelsURL = "https://artificialanalysis.ai/api/v2/data/llms/models"
+// aaModelsURL is the Artificial Analysis language-models list. The legacy
+// /api/v2/data/llms/models answered 410 Gone from 2026-11-04 and the brain
+// kept a stale ranking for six weeks without saying more than "HTTP 410"
+// (2026-12-21). A free key reads the /free list (headline indices, prices,
+// cost to run the index); CAPTAIN_AA_TIER=pro reads the Pro list.
+const aaModelsURL = "https://artificialanalysis.ai/api/v2/language/models"
 
-// aaResponse mirrors the fields we need from the AA data API.
+// aaListURL is the list a key of this tier may read.
+func aaListURL(base string) string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("CAPTAIN_AA_TIER")), "pro") {
+		return base
+	}
+	return strings.TrimSuffix(base, "/") + "/free"
+}
+
+// aaMaxPages bounds one fetch: the list was 5 pages of 200 on 2026-12-21,
+// and a free key has 100 requests a day across every brain that shares it.
+const aaMaxPages = 20
+
+// aaResponse mirrors the fields we need from one page of the list.
 type aaResponse struct {
+	Pagination struct {
+		Page       int  `json:"page"`
+		TotalPages int  `json:"total_pages"`
+		HasMore    bool `json:"has_more"`
+	} `json:"pagination"`
 	Data []struct {
 		Name     string `json:"name"`
 		Slug     string `json:"slug"`
@@ -36,37 +59,72 @@ type aaResponse struct {
 			IntelligenceIndex float64 `json:"artificial_analysis_intelligence_index"`
 			MathIndex         float64 `json:"artificial_analysis_math_index"`
 		} `json:"evaluations"`
+		IndexCost struct {
+			PerTask struct {
+				Total float64 `json:"total_cost"`
+			} `json:"cost_per_task"`
+		} `json:"artificial_analysis_intelligence_index_cost"`
 		Pricing struct {
 			In  float64 `json:"price_1m_input_tokens"`
 			Out float64 `json:"price_1m_output_tokens"`
 		} `json:"pricing"`
-		TPS float64 `json:"median_output_tokens_per_second"`
+		Perf struct {
+			TPS float64 `json:"mean_output_tokens_per_second"`
+		} `json:"performance_v3"`
+		// The deprecated performance block answers null from 2026-12-10;
+		// read only when performance_v3 has no speed.
+		LegacyPerf struct {
+			TPS float64 `json:"median_output_tokens_per_second"`
+		} `json:"performance"`
 	} `json:"data"`
 }
 
-func fetchAAModels(url, key string) ([]captaincode.AAModel, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("x-api-key", key)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("artificial analysis API: HTTP %d (bad/missing key? set CAPTAIN_AA_API_KEY)", resp.StatusCode)
-	}
-	var r aaResponse
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		return nil, fmt.Errorf("decode AA response: %w", err)
-	}
-	out := make([]captaincode.AAModel, 0, len(r.Data))
-	for _, d := range r.Data {
-		out = append(out, captaincode.AAModel{Name: d.Name, Slug: d.Slug, CodingIndex: d.Evaluations.CodingIndex,
-			IntelligenceIndex: d.Evaluations.IntelligenceIndex, MathIndex: d.Evaluations.MathIndex,
-			PriceIn: d.Pricing.In, PriceOut: d.Pricing.Out, TokensPerSecond: d.TPS, Creator: d.Creator.Name, Released: d.Released})
+// fetchAAModels reads every page of the list at base (aaListURL picks the
+// tier). A failed page fails the fetch: half a ranking would rank the legs on
+// the missing half as unknown.
+func fetchAAModels(base, key string) ([]captaincode.AAModel, error) {
+	url := aaListURL(base)
+	client := &http.Client{Timeout: 30 * time.Second}
+	var out []captaincode.AAModel
+	for page := 1; page <= aaMaxPages; page++ {
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s?page=%d", url, page), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-api-key", key)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		var r aaResponse
+		status := resp.StatusCode
+		if status == http.StatusOK {
+			err = json.NewDecoder(resp.Body).Decode(&r)
+		}
+		resp.Body.Close()
+		switch {
+		case status == http.StatusForbidden:
+			return nil, fmt.Errorf("artificial analysis API: HTTP 403 on %s (a free key reads the /free list; unset CAPTAIN_AA_TIER)", url)
+		case status == http.StatusGone:
+			return nil, fmt.Errorf("artificial analysis API: HTTP 410 on %s - the endpoint was retired; see artificialanalysis.ai/data-api", url)
+		case status != http.StatusOK:
+			return nil, fmt.Errorf("artificial analysis API: HTTP %d on %s (bad/missing key? set CAPTAIN_AA_API_KEY)", status, url)
+		case err != nil:
+			return nil, fmt.Errorf("decode AA response: %w", err)
+		}
+		for _, d := range r.Data {
+			tps := d.Perf.TPS
+			if tps == 0 {
+				tps = d.LegacyPerf.TPS
+			}
+			out = append(out, captaincode.AAModel{Name: d.Name, Slug: d.Slug, CodingIndex: d.Evaluations.CodingIndex,
+				IntelligenceIndex: d.Evaluations.IntelligenceIndex, MathIndex: d.Evaluations.MathIndex,
+				PriceIn: d.Pricing.In, PriceOut: d.Pricing.Out, TokensPerSecond: tps, Creator: d.Creator.Name, Released: d.Released,
+				IndexCostPerTask: d.IndexCost.PerTask.Total})
+		}
+		if !r.Pagination.HasMore || (r.Pagination.TotalPages > 0 && page >= r.Pagination.TotalPages) {
+			return out, nil
+		}
 	}
 	return out, nil
 }
@@ -115,7 +173,10 @@ func cmdPriorsSync(apply bool) {
 	for _, l := range captaincode.AllLegs {
 		cur := captaincode.QualityPrior(l)
 		if dp, ok := proposed[l]; ok {
-			m, _ := captaincode.MatchAACoding(models, l)
+			m, ok := captaincode.MatchAACoding(models, l)
+			if !ok {
+				m, _ = captaincode.MatchAA(models, l) // AA no longer publishes the coding index
+			}
 			marker := ""
 			if dp["all"] != cur {
 				marker = "  *"

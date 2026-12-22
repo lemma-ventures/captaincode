@@ -30,8 +30,8 @@ func TestRouteWordsNameTheRoute(t *testing.T) {
 			t.Errorf("RouteWord(%s) = %q, want none", l, w)
 		}
 	}
-	if w := RouteWord(LegCarbon); w != "carbon-openrouter" {
-		t.Errorf("RouteWord(carbon) = %q, want carbon-openrouter", w)
+	if w := RouteWord(LegCarbon); w != "carbon-cli" {
+		t.Errorf("RouteWord(carbon) = %q, want carbon-cli (Gemini CLI since 2026-12-21)", w)
 	}
 	// A decision leg takes no task, so no word forces it.
 	if w := RouteWord(LegJev); w != "" {
@@ -41,11 +41,11 @@ func TestRouteWordsNameTheRoute(t *testing.T) {
 
 func TestResolveLegWord(t *testing.T) {
 	for in, want := range map[string]Leg{
-		"codex":              LegCodex,
-		"grok-cli":           LegGrokCLI,
-		"carbon":             LegCarbon,
-		"/carbon-openrouter": LegCarbon,
-		"codex-cli":          LegCodexCLI,
+		"codex":       LegCodex,
+		"grok-cli":    LegGrokCLI,
+		"carbon":      LegCarbon,
+		"/carbon-cli": LegCarbon,
+		"codex-cli":   LegCodexCLI,
 	} {
 		if got, ok := ResolveLegWord(in); !ok || got != want {
 			t.Errorf("ResolveLegWord(%q) = %q, %v; want %q", in, got, ok, want)

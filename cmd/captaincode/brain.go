@@ -1715,7 +1715,7 @@ func (b *brain) runWorkerChain(ws captaincode.Workspace, leg captaincode.Leg, pr
 	// Fable 5.2 on the claude leg (fable.go): pinned by /fable, or picked for
 	// high-complexity work at max effort. A Fable closed by a limit runs Opus.
 	claudeRun := leg == captaincode.LegClaude || leg == captaincode.LegFrontier
-	maxed := ws.Effort == captaincode.EffortMax || (leg == captaincode.LegFrontier && ws.Effort == "")
+	maxed := ws.Effort == captaincode.EffortMax
 	if ws.MaxTarget == nil && !titleRun && claudeRun && ws.ClaudeModel == "" && captaincode.FableFor(ws.Class, captaincode.EffortMax) && maxed {
 		ws.ClaudeModel = captaincode.FableModel()
 	}

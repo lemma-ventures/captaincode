@@ -139,7 +139,9 @@ func (b *brain) frontierLead(task string) captaincode.LanePick {
 	tr := captaincode.TriageTask(task)
 	var cands []captaincode.LaneCandidate
 	for _, c := range captaincode.FrontierLane(r) {
-		if b.laneOpen(c.Leg, now) && captaincode.ClassCap(c.Leg, tr.Class) == "" {
+		// The price band (frontier_band.go): a leg that costs more per task
+		// than Opus 5.5 or GPT-6.3 Astra at xhigh is /max's, not /frontier's.
+		if b.laneOpen(c.Leg, now) && captaincode.ClassCap(c.Leg, tr.Class) == "" && captaincode.InFrontierBand(c.Leg) {
 			cands = append(cands, c)
 		}
 	}

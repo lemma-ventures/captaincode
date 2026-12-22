@@ -14,7 +14,7 @@ A leg name answers two different questions, and the registry mixes them:
 - **How strong a model the prompt needs.** `luna` and `codex` both run
   through opencode on the same ChatGPT login and differ only in model. So do
   `grok` and `grok-max` on the xAI login. `frontier` is not a route at all: it
-  is a pseudo-leg meaning claude at max effort. codex-cli is flagged
+  is a pseudo-leg meaning claude at xhigh (max until 21 December 2026; max is `/max`'s). codex-cli is flagged
   `Frontier: true` although the Codex CLI also serves Sol, and the codex leg
   can serve Astra.
 
@@ -62,7 +62,7 @@ Naming rules:
 | `cheap` | smallest model that does the job | `/save` |
 | `fast` | latency-optimised model or mode | `/speed` |
 | `quality` | the route's strong everyday model | `/quality` |
-| `frontier` | the strongest model the route serves, at max effort | `/frontier` |
+| `frontier` | the strongest model the route serves inside the price band, at xhigh at most | `/frontier` |
 
 The four preference words exist already. Today they choose an effort and a
 lane. After this change they choose a tier, and the lane picks the leg.

@@ -119,11 +119,11 @@ func TestStartRung(t *testing.T) {
 func TestDirectorExcludedFromWorkerLadder(t *testing.T) {
 	defer SetDirector(LegGrok) // restore default
 	SetDirector(LegGrok)
-	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegClaude, LegCarbon}, Rungs, "grok director → grok not a worker")
+	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegNeon, LegClaude, LegCarbon}, Rungs, "grok director → grok not a worker")
 	assert.NotContains(t, Rungs, LegGrok)
 	assert.NotContains(t, Rungs, LegOpenShell, "openshell runs only when named")
 	SetDirector(LegClaude)
-	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegCarbon}, Rungs, "claude director → claude not a worker")
+	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegNeon, LegCarbon}, Rungs, "claude director → claude not a worker")
 }
 
 func TestPickSkipsCooldownsAndFallsBack(t *testing.T) {
@@ -133,14 +133,14 @@ func TestPickSkipsCooldownsAndFallsBack(t *testing.T) {
 	cool := map[Leg]time.Time{LegLuna: now.Add(time.Hour)}
 
 	got := Pick(5, cool, now) // start at luna's rung (index 5); mimo/kolibri at 6,7
-	assert.Equal(t, []Leg{LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegCarbon, LegGrok, LegGPTOSS, LegStep, LegQwen, LegFree}, got, "luna cooling: skip it, take mimo/kolibri/ds4-flash above, then fall back down the ladder")
+	assert.Equal(t, []Leg{LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegNeon, LegCarbon, LegGrok, LegGPTOSS, LegStep, LegQwen, LegFree}, got, "luna cooling: skip it, take mimo/kolibri/ds4-flash above, then fall back down the ladder")
 
 	got = Pick(0, map[Leg]time.Time{}, now)
-	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegCarbon}, got)
+	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegNeon, LegCarbon}, got)
 
 	expired := map[Leg]time.Time{LegFree: now.Add(-time.Minute)}
 	got = Pick(0, expired, now)
-	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegCarbon}, got, "expired cooldown reopens the leg")
+	assert.Equal(t, []Leg{LegFree, LegQwen, LegStep, LegGPTOSS, LegGrok, LegLuna, LegMimo, LegKolibri, LegDS4Flash, LegDSFlash, LegMiniMax, LegDeepSeek, LegMistral, LegGemini, LegKimi, LegCursor, LegGLM, LegCodex, LegGrokMax, LegCodexCLI, LegNeon, LegCarbon}, got, "expired cooldown reopens the leg")
 }
 
 func TestModelSpecQwenAndGLM(t *testing.T) {

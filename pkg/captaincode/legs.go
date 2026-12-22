@@ -241,12 +241,14 @@ func idleWindow(longestGap time.Duration) time.Duration {
 }
 
 // legIdleFloor is a leg's own minimum idle window, for a model known to
-// think for minutes between steps. Gemini 4 Carbon on OpenRouter goes quiet
+// think for minutes between steps. It is a longer wait, not a cap: kept on
+// the Gemini CLI route (2026-12-21) because the model, not the route, thinks
+// for minutes. Gemini 4 Carbon on OpenRouter went quiet
 // for more than 90s after reading a large batch of files: five long runs were
 // killed 19-23 minutes in with nothing kept (11-14 Nov). The floor also raises
 // that leg's no-activity window, which otherwise caps the idle one.
 func legIdleFloor(leg Leg) time.Duration {
-	if leg == LegCarbon {
+	if leg == LegCarbon || leg == LegNeon { // Neon: the same Gemini 4 family, until its own runs say otherwise
 		return 5 * time.Minute
 	}
 	return 0
@@ -750,7 +752,7 @@ func ModelIDAt(l Leg, effort Effort) string {
 	case TransportGrokCLI:
 		return grokCLIModel()
 	case TransportGeminiCLI:
-		return geminiCLIModel()
+		return geminiLegModel(l)
 	case TransportErgoCLI:
 		return ergoCLIModel()
 	}
@@ -807,7 +809,7 @@ func (d *OpencodeDispatcher) Run(leg Leg, task string) (res Result, err error) {
 	case TransportGrokCLI:
 		return runGrokCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportGeminiCLI:
-		return runGeminiCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
+		return runGeminiCLIStreamLeg(leg, d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, geminiLegTarget(leg, d.Effort))
 	case TransportErgoCLI:
 		return runErgoCLIStream(d.Dir, task, d.Timeout, d.Ceiling, d.OnDelta, d.OnStatus, d.Steer, nil)
 	case TransportOpencodeShell:
@@ -2207,7 +2209,10 @@ func (ws Workspace) runWorkerStreamHooks(leg Leg, task string, port int, onDelta
 		res, err := runGrokCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportGeminiCLI:
-		res, err := runGeminiCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
+		if target == nil {
+			target = geminiLegTarget(leg, ws.Effort) // carbon and neon think at the run's effort
+		}
+		res, err := runGeminiCLIStreamLeg(leg, ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
 		return emptyIsFailure(leg, res, err)
 	case TransportErgoCLI:
 		res, err := runErgoCLIStream(ws.Dir, task, base, ceil, onDelta, onStatus, ws.Steer, target)
@@ -2347,13 +2352,13 @@ func frontierModelID() string {
 func frontierCmdConfig(effort Effort) (args []string, env []string) {
 	model := FrontierModel()
 	// Effort, not a raw token budget: claude -p exposes low|medium|high|xhigh|max.
-	// /frontier is the request's effort (max - the user asked for the ceiling,
-	// 2026-09-13; xhigh had been the deliberate second-to-best until then);
+	// /frontier is the request's effort, xhigh when it names none (max from
+	// 2026-09-13 to 2026-12-21; max is /max's now, frontier_band.go);
 	// CAPTAIN_FRONTIER_EFFORT pins it.
 	flag := os.Getenv("CAPTAIN_FRONTIER_EFFORT")
 	if flag == "" {
 		if effort == "" {
-			effort = EffortMax
+			effort = EffortXHigh
 		}
 		flag = effort.ClaudeFlag()
 	}

@@ -89,6 +89,7 @@ const (
 	// login on each Mac carries the OpenAI legs.
 	LegGrokCLI   Leg = "grok-cli" // grok -p headless (Grok Build CLI)
 	LegCarbon    Leg = "carbon"
+	LegNeon      Leg = "neon"
 	LegGeminiCLI Leg = "gemini-cli" // gemini -p headless (Gemini CLI)
 	LegErgo      Leg = "ergo"       // kiro-cli chat headless (Amazon Ergo via Kiro)
 )

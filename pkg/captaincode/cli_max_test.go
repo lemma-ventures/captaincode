@@ -71,7 +71,7 @@ echo '[{"modelId":"auto"},{"modelId":"gemini-2.5-pro"},{"modelId":"gemini-3.5-fl
 `)
 		got, err := HighestCLI(t.Context(), LegGeminiCLI, t.TempDir())
 		require.NoError(t, err)
-		require.Equal(t, ModelTarget{"gemini-4-carbon", "HIGH"}, got)
+		require.Equal(t, ModelTarget{"gemini-4-neon", "XHIGH"}, got, "Neon at XHIGH tops Carbon at HIGH (AA v5.1)")
 		require.Contains(t, geminiCLICmdArgs("task", &got), got.Model)
 		home := t.TempDir()
 		t.Setenv("GEMINI_CLI_HOME", home)

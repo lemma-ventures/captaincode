@@ -79,13 +79,26 @@ A stated preference names a lane, not a leg. Balanced lanes count their last `CA
 
 **Unreleased, 10 November 2026:** `/frontier` includes Gemini 4 Carbon (`carbon`), Claude (`claude`: Opus 5.5, or Fable 5.2 on high-complexity work), GPT-6 Astra (`codex-cli`) and Grok 4.7 (`grok-max`). High-complexity frontier work picks the highest performance score among eligible candidates, before rotation or `CAPTAIN_PICK`'s time rule. It uses max effort, fitted to the model's supported settings. The allowlist, cooldowns, capability checks, class caps and failure filter still apply. **14 November:** Carbon is capped at medium work (`max_class: medium`), so high-complexity `/frontier` work goes to Claude or Astra. Its long runs on that work kept failing with nothing kept: the idle watchdog killed it 19–23 minutes in, and Google rejected requests that end with a model turn (400). `/carbon` still forces it at any class.
 
-Fable 5.2 runs on the claude leg through `claude -p --model claude-fable-5-2`, on the same login as Opus. Captain picks it for a task the triage rates high at max effort, and the frontier lane then scores claude at Fable's 65. `/fable` after `/frontier` or `/claude-cli` pins it for one turn. Fable is metered on the extra-usage spend cap: a Fable limit or "monthly spend limit" reruns the same turn on Opus and keeps Fable closed until the reset (an hour when none is given). `CAPTAIN_FABLE=0` turns the automatic pick off; `/fable` still works. `CAPTAIN_FABLE_MODEL` pins another Fable version.
+**21 December 2026: `/frontier` is a price band, `/max` is the top of the line.** A `/frontier` turn runs the best-scoring leg whose cost stays near Opus 5.5's or GPT-6.3 Astra's, at xhigh effort at most. Max effort and the dearest models (Fable 5.2, GPT-6.3 Astra at max) are `/max`'s. The measure is Artificial Analysis's cost per task of its Intelligence Index, which folds list price and the tokens an effort spends into one number. The cap is the dearer of Opus 5.5 at xhigh and GPT-6.3 Astra at xhigh, plus 10% (`CAPTAIN_FRONTIER_COST_CAP` sets it in USD, `off` removes it). A leg the feed does not price stays in. On the v5.1 list of 21 December that gives:
 
-Carbon uses a paid OpenRouter route. Add `carbon` to an existing `CAPTAIN_LEGS` list to admit it. The compiled frontier intelligence scores were checked against [Artificial Analysis](https://artificialanalysis.ai/models) on 10 November: Carbon 60, Opus 59, Astra xhigh 55 and Grok 35. A live or cached row takes precedence; a missing row falls back to the compiled snapshot. This is a benchmark ranking, not a guarantee for a particular task. Other snapshot scores retain their original date.
+| Leg | Model at /frontier effort | AA index | USD per index task | In the band |
+|---|---|---|---|---|
+| `codex-cli` | GPT-6.3 Astra, xhigh | 59 | 3.37 | yes |
+| `neon` | Gemini 4 Neon, xhigh | 59 | 7.52 | yes |
+| `claude` | Opus 5.5, xhigh | 54 | 7.40 | yes |
+| `carbon` | Gemini 4 Carbon, high | 55 | 8.80 | no (also no longer frontier-class) |
+| `grok-max` | Grok 4.7, xhigh | 34 | 14.89 | no |
+| (Fable 5.2) | xhigh / max | 59 / 62 | 18.26 / 32.63 | no: `/max /claude-cli` or `/fable` |
+
+The band also holds on the `/frontier` failover chain (legs above it come last) and on `CAPTAIN_AUTO_UPGRADE`'s auto-added frontier legs (Fable would otherwise come back as a `fable` leg on OpenRouter). Gemini 4 Neon (`neon`, $3/M in, $15/M out at list price) replaces Carbon as Google's frontier leg: it scores higher for less. Add `neon` to an existing `CAPTAIN_LEGS` list to admit it. Carbon stays on `/carbon`, and `/max /gemini-cli` runs it at its highest effort.
+
+Fable 5.2 runs on the claude leg through `claude -p --model claude-fable-5-2`, on the same login as Opus. Since 21 December Captain does not pick it on its own (it sits above the `/frontier` band); `CAPTAIN_FABLE=1` brings back the automatic pick for a task the triage rates high at max effort. `/fable` after `/frontier` or `/claude-cli` pins it for one turn. Fable is metered on the extra-usage spend cap: a Fable limit or "monthly spend limit" reruns the same turn on Opus and keeps Fable closed until the reset (an hour when none is given). `/max /claude-cli` and `/fable` run it. `CAPTAIN_FABLE_MODEL` pins another Fable version.
+
+Carbon and Neon run on the Gemini CLI (`gemini -p -m gemini-4-carbon` or `gemini-4-neon`) on this host's Google login since 21 December, not on OpenRouter, and take work of any complexity. `CAPTAIN_CARBON_MODEL` and `CAPTAIN_NEON_MODEL` pin another model, `/carbon-cli` and `/neon-cli` name the route. A director runs on `claude -p` or opencode, so neither directs. Each run asks for the thinking level of its effort, capped at the model's top: Neon takes up to `XHIGH`, Carbon up to `HIGH` (it refuses `XHIGH`). `/max /gemini-cli` runs Neon at `XHIGH`. Add `carbon` to an existing `CAPTAIN_LEGS` list to admit it. The compiled frontier intelligence scores were checked against [Artificial Analysis](https://artificialanalysis.ai/models) on 10 November: Carbon 60, Opus 59, Astra xhigh 55 and Grok 35. A live or cached row takes precedence; a missing row falls back to the compiled snapshot. This is a benchmark ranking, not a guarantee for a particular task. Other snapshot scores retain their original date.
 
 | Lane | Legs | Runs at |
 |---|---|---|
-| `frontier` | The frontier-class legs and claude, ranked by perf index. High-complexity tasks use the highest eligible score; other tasks can share the lane | claude as the frontier pseudo-leg; other legs under their own names. Effort by class: trivial high, medium xhigh, high max (see *Effort*) |
+| `frontier` | The frontier-class legs and claude, ranked by perf index. High-complexity tasks use the highest eligible score; other tasks can share the lane | claude as the frontier pseudo-leg; other legs under their own names. Only legs inside the price band. Effort by class: trivial high, else xhigh (max is `/max`'s; see *Effort*) |
 | `quality` | The legs within 85% of the best by blended quality. Legs that run a frontier model at this effort stay out: `carbon`, `codex-cli`, `grok-max`, and claude while it runs Opus (`CAPTAIN_CLAUDE_MODEL=sonnet` brings it back) | medium on trivial work, else high |
 | `cheap` (`/save`) | Open-weight legs that clear the class's quality bar (`CAPTAIN_VALUE_TAU`) | medium effort: the leg's own model, not its flash sibling |
 | `speed` (`/speed`) | Not balanced: the fastest leg, by the median time of its own runs of the task's class on the host it runs on now (all its runs when it has fewer than three of that class). It must clear the class's quality bar and not keep failing. On trivial work the agent CLIs (claude, codex-cli, cursor) stay out: they start an agent before they answer. One turn in ten tries a leg with no timing yet | low effort |
@@ -137,7 +150,7 @@ After edit: restart the brain so doctor and health report the new director. Use 
 | `CAPTAIN_REDACT` | `on` | Secrets on the wire (see [SECRETS.md](SECRETS.md)): credentials in tool output and request bodies become stable placeholders, the operator's home/name become stand-ins, private-key files are refused. `off`, `secrets` (no identity rewrite), `strict` (`.env` refused too). |
 | `CAPTAIN_PROXY_ADDR` | `127.0.0.1:14098` | The egress proxy the workers, claude -p and codex exec call providers through. `CAPTAIN_PROXY_CLAUDE=0` / `CAPTAIN_PROXY_CODEX=0` send that CLI direct. |
 | `TYPESAFE_API_KEY` | unset | TypeSafe key (console.typesafe.ai/settings/keys) - or, like `aa.env`, a `jev.env` file holding the console download's `API_KEY=…` line in `~/.config/captain/`, next to the captain source (`CAPTAIN_SRC`) or in the current directory; the variable wins over the file. With it the **jev** decision leg is ready (`captain doctor`), triage asks it first, and `captain jev` answers by hand. `CAPTAIN_JEV_MODEL` repins it (default `jev-latest`, the alias TypeSafe moves; pin `jev-1.13.0` to freeze a tuned confidence bar); `CAPTAIN_SYSTEMONE_URL` points the client at another System One-shaped endpoint - **with or without a key**, so an open backend needs no `TYPESAFE_API_KEY` at all. See [Decision legs](#decision-legs-jev) and [Open backends](#open-decision-leg-backends). |
-| `CAPTAIN_AA_API_KEY` | unset | Artificial Analysis key (or an `aa.env` file holding `API_KEY=…` in `~/.config/captain/`, next to the captain source, or in the current directory; the variable wins). With it the brain refreshes the perf ranking from the live feed every six hours (cached in `~/.captaincode/perf.json`), retrying hourly after a failed fetch; without it the ranking is the cache, then the snapshot compiled into the binary, and the brain says so once at startup and checks for a key hourly. Each refresh names what changed in the brain log and in every open TUI's Last Runs: models new to the feed, a leg whose row moved (grok-max read Grok 4.6 until 4.7 was listed), and legs newly flagged ⇡. Nothing retargets on its own unless `CAPTAIN_AUTO_UPGRADE` is set. Then the brain writes only while idle, and only pins that pass the `CAPTAIN_AUTO_UPGRADE` gates. A pin it will not write stays a proposal: click the ⇡ or run `captain upgrade --models --apply`. `captain upgrade --models` reads today's feed when a key is present, and `captain doctor` reports the ranking's source, age and flagged legs. The ranking orders the sidebar's Frontier and Models sections, the `/frontier` failover chain, and the ⇡ "newer model in this family" flags. |
+| `CAPTAIN_AA_API_KEY` | unset | Artificial Analysis key, read against `https://artificialanalysis.ai/api/v2/language/models/free` (every page; the legacy `/api/v2/data/llms/models` answers 410 since 4 November 2026) (or an `aa.env` file holding `API_KEY=…` in `~/.config/captain/`, next to the captain source, or in the current directory; the variable wins). With it the brain refreshes the perf ranking from the live feed every six hours (cached in `~/.captaincode/perf.json`), retrying hourly after a failed fetch; without it the ranking is the cache, then the snapshot compiled into the binary, and the brain says so once at startup and checks for a key hourly. Each refresh names what changed in the brain log and in every open TUI's Last Runs: models new to the feed, a leg whose row moved (grok-max read Grok 4.6 until 4.7 was listed), and legs newly flagged ⇡. Nothing retargets on its own unless `CAPTAIN_AUTO_UPGRADE` is set. Then the brain writes only while idle, and only pins that pass the `CAPTAIN_AUTO_UPGRADE` gates. A pin it will not write stays a proposal: click the ⇡ or run `captain upgrade --models --apply`. `captain upgrade --models` reads today's feed when a key is present, and `captain doctor` reports the ranking's source, age and flagged legs. The ranking orders the sidebar's Frontier and Models sections, the `/frontier` failover chain, and the ⇡ "newer model in this family" flags. |
 | `CAPTAIN_PERF_REFRESH` | `6h` | How often the brain re-reads the Artificial Analysis feed (a duration, a minute at least). The key's free tier allows a thousand reads a day. |
 | `CAPTAIN_AUTO_UPGRADE` | off | `models` (or `1`) writes ranking-flagged model pins when the brain is idle. `cli` runs each installed CLI's own updater when idle. `all` does both. Unset, `off`, or an unknown value only proposes: the sidebar ⇡, `captain doctor`, and `captain upgrade --models`. Auto-upgrade keeps the same provider. It does not write a pin that drops the coding index by more than 1, halves speed, raises price more than 50%, prices a free pin, hides the upgrade price, moves an open-weights leg onto a closed model, or overrides `CAPTAIN_<LEG>_MODEL` / `_PROVIDER`. When new frontier-class models appear in the feed and no runners have run for 90 s, it adds them as legs (via overlay) and restarts the brain+serve to integrate. `captain upgrade --models --apply` still writes a held pin. |
 | `CAPTAIN_ROUTE_TIMEOUT_MS` | `12000` (set `30000` with a frontier director) | How long the terminal waits for a routing decision. A director that plans slower than this is bypassed entirely. |
@@ -1159,7 +1172,7 @@ to `codex exec`, where a note arrives with the next turn).
 
 Each worker leg runs one of three models on its own credential, chosen by
 the request's effort. **Cheap** is low effort (`/save`, `/speed`, and bare
-trivial work). **Frontier** is max effort (`/frontier`). **Quality** is
+trivial work). **Frontier** is xhigh effort at most (`/frontier`; max is `/max`'s since 21 December 2026). **Quality** is
 everything in between and is the leg's own model. A leg whose provider ships
 a single model runs it in all three bands, at that band's effort.
 
@@ -1183,7 +1196,7 @@ and on claude it now pins `claude -p --model` too. A registry overlay entry
 sets them with `"tiers": {"cheap": "…", "frontier": "…"}`.
 `glm` (both bands) and `ds-flash` (`deepseek-ai/deepseek-v4.1-flash`) run on NVIDIA NIM at $0. `kimi` is Kimi K3.1 Pro on OpenRouter (`moonshotai/kimi-k3.1-pro`, $2/M in, $10/M out), pinned to Moonshot's mxfp4 endpoint. `deepseek` stays the paid OpenRouter V4 Pro leg. `ds4-flash` stays DeepSeek V4 Flash on Hugging Face.
 
-The unreleased frontier additions above use [Gemini 4 Carbon](https://openrouter.ai/google/gemini-4-carbon) (`google/gemini-4-carbon`, introductory $2/M input and $10/M output). The price was checked on 10 November 2026. `/carbon` selects it directly. The `gemini` leg stays Flash, and the `claude` leg keeps Opus on its subscription. Idle upgrades stay inside each model family.
+The 10 November frontier additions above used [Gemini 4 Carbon](https://openrouter.ai/google/gemini-4-carbon) (`google/gemini-4-carbon`, introductory $2/M input and $10/M output; $4/M and $20/M since). From 21 December Gemini 4 Neon (`gemini-4-neon`, $3/M and $15/M) takes its `/frontier` place, and both run on the Gemini CLI instead of OpenRouter. `/carbon` selects it directly. The `gemini` leg stays Flash, and the `claude` leg keeps Opus on its subscription. Idle upgrades stay inside each model family.
 
 OpenRouter serves an open-weight model from many hosts at different
 quantizations and, by default, favours the cheapest. A registry overlay entry
@@ -1296,9 +1309,10 @@ used as is, and `auto` restores Cursor's router.
 `/frontier` alone is the pseudo-leg: claude at the ceiling. In front of a
 leg or a workflow it is a modifier - `/frontier /claude X > /grok >
 /codex-cli` runs claude, grok and codex-cli, each at its most performant
-settings (claude at max effort; grok upgrades from grok-build to grok-4.7;
-cursor pins `grok-4.7-xhigh`), and claude at max effort *is* the frontier
-configuration (the `opus` alias, `--effort max`). When the frontier
+settings (claude at xhigh; grok upgrades from grok-build to grok-4.7;
+cursor pins `grok-4.7-xhigh`), and claude at xhigh *is* the frontier
+configuration (the `opus` alias, `--effort xhigh`; `--effort max` until
+21 December 2026, now `/max`'s). When the frontier
 tier's own limit refuses such a run (the monthly spend cap, or a tier
 limit such as "your Fable limit" with the model pinned to `fable`), the
 tier is benched, not claude, and the same turn reruns claude at standard
@@ -1306,7 +1320,10 @@ settings.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `CAPTAIN_FRONTIER_EFFORT` | unset | Pin claude's `/frontier` effort (`xhigh` to get the pre-2026-09-13 second-to-best) |
+| `CAPTAIN_FRONTIER_EFFORT` | unset | Pin claude's `/frontier` effort. Unset, it follows the class and tops out at `xhigh` (max until 2026-12-21; max is `/max`'s now) |
+| `CAPTAIN_FRONTIER_COST_CAP` | dearer of Opus 5.5 and GPT-6.3 Astra at xhigh, +10% | The `/frontier` price band: the most a leg may cost per Artificial Analysis index task, in USD (`$8` or `8`). `off` removes the band. A leg the feed does not price stays in |
+| `CAPTAIN_AA_TIER` | unset | `pro` reads the Pro list of the Artificial Analysis API (a free key gets 403 there); unset reads `/free` |
+| `CAPTAIN_FABLE` | unset | `1` lets Captain pick Fable 5.2 on its own for high-complexity work at max effort. Unset, Fable runs only on `/max /claude-cli` and `/fable` |
 | `CAPTAIN_EFFORT_CEILING` | `xhigh` | The strongest rung a bare prompt may climb to (irreversible work, later attempts). |
 | `CAPTAIN_REPORT_EVERY` | `50` | Runs between two behaviour reports (`~/.captaincode/behaviour.json`, `reports/behaviour-latest.md`); a new leg or host rewrites it at once. `0`: only on a new leg or host. |
 | `CAPTAIN_STATS_DAYS` | `90` | How far back the scorecards read the routing journal. |

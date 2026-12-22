@@ -727,22 +727,47 @@ func TestFrontierBeforeLegsRunsEachLegAtTheFrontierEffort(t *testing.T) {
 
 // Claude at max effort refused by the frontier tier's own limit benches the
 // tier, not claude, and reruns claude at standard settings in the same turn.
+// A typed /frontier no longer reaches max (it tops out at xhigh since
+// 2026-12-21), so the run is driven directly at max effort.
 func TestClaudeAtMaxEffortFallsToStandardWhenTheTierIsClosed(t *testing.T) {
-	t.Setenv("CAPTAIN_TIER_EFFORT", "0") // /frontier at max whatever the class: this test is about the tier's window
 	b := teamBrain()
-	var mu sync.Mutex
-	var seen []string
+	b.allowed = map[captaincode.Leg]bool{captaincode.LegClaude: true}
+	calls := 0
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
-		eff := b.active.snapshot()[leg].effort
-		mu.Lock()
-		seen = append(seen, string(leg)+"@"+string(eff))
-		n := len(seen)
-		mu.Unlock()
-		if n == 1 {
+		calls++
+		if calls == 1 {
 			return leg, captaincode.Result{DurationMs: 5000}, &captaincode.RateLimitError{Leg: leg, Tier: "frontier",
 				Msg: "You've hit your monthly spend limit. Switch to another model, or manage usage credits at claude.ai/settings/usage?from=cc_cli_limit_message, to continue."}
 		}
 		return leg, captaincode.Result{Text: "standard answer", DurationMs: 10}, nil
+	}
+	var st statusLog
+	ws := captaincode.Workspace{Dir: t.TempDir(), Effort: captaincode.EffortMax, Class: captaincode.ClassHigh}
+	ran, res, err := b.runWorkerRerouted(ws, captaincode.LegClaude, "what's your opinion about route A B and C", nil, st.add, "")
+	require.NoError(t, err)
+	assert.Equal(t, captaincode.LegClaude, ran)
+	assert.Equal(t, "standard answer", res.Text)
+	assert.Equal(t, 2, calls, "the same turn, one rung down")
+	assert.Contains(t, st.all(), "frontier tier limited")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, frontierBenched := b.ledger.Cooldowns[captaincode.LegFrontier]
+	_, claudeBenched := b.ledger.Cooldowns[captaincode.LegClaude]
+	assert.True(t, frontierBenched, "the tier wears its own limit")
+	assert.False(t, claudeBenched, "claude at standard settings stays open")
+}
+
+// "/frontier /claude" runs claude at xhigh on any class: max is /max's.
+func TestNamedClaudeUnderFrontierRunsAtXHigh(t *testing.T) {
+	t.Setenv("CAPTAIN_TIER_EFFORT", "0") // the fixed frontier effort, whatever the class
+	b := teamBrain()
+	var mu sync.Mutex
+	var seen []string
+	b.runWorkerFn = func(leg captaincode.Leg, prompt string, onDelta, onStatus func(string)) (captaincode.Leg, captaincode.Result, error) {
+		mu.Lock()
+		seen = append(seen, string(leg)+"@"+string(b.active.snapshot()[leg].effort))
+		mu.Unlock()
+		return leg, captaincode.Result{Text: "answer", DurationMs: 10}, nil
 	}
 	body, _ := json.Marshal(map[string]any{"model": "frontier", "stream": false,
 		"messages": []map[string]string{{"role": "user", "content": "/frontier /claude what's your opinion about route A B and C"}}})
@@ -750,15 +775,8 @@ func TestClaudeAtMaxEffortFallsToStandardWhenTheTierIsClosed(t *testing.T) {
 	b.chatCompletions(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	mu.Lock()
-	assert.Equal(t, []string{"claude@max", "claude@high"}, seen)
-	mu.Unlock()
-	assert.Contains(t, rec.Body.String(), "standard answer")
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, frontierBenched := b.ledger.Cooldowns[captaincode.LegFrontier]
-	_, claudeBenched := b.ledger.Cooldowns[captaincode.LegClaude]
-	assert.True(t, frontierBenched, "the tier wears its own limit")
-	assert.False(t, claudeBenched, "claude at standard settings stays open")
+	defer mu.Unlock()
+	assert.Equal(t, []string{"claude@xhigh"}, seen)
 }
 
 func TestMixedWorkflowRefusedAtEveryEntryPoint(t *testing.T) {

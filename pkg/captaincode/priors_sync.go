@@ -17,7 +17,9 @@ import (
 )
 
 // AAModel is one model row from the Artificial Analysis data API
-// (GET https://artificialanalysis.ai/api/v2/data/llms/models, x-api-key auth).
+// (GET https://artificialanalysis.ai/api/v2/language/models[/free], x-api-key
+// auth). Effort variants are rows of their own: claude-opus-5-5 is the Max
+// row, claude-opus-5-5-xhigh the Xhigh one.
 type AAModel struct {
 	Name              string
 	Slug              string
@@ -28,6 +30,10 @@ type AAModel struct {
 	TokensPerSecond   float64
 	Creator           string // model creator's display name (upgrade detection stays within a creator)
 	Released          string // YYYY-MM-DD release date, when the feed has it
+	// IndexCostPerTask is what AA paid per task of its Intelligence Index on
+	// this row (USD): price and the tokens the effort spends, in one number.
+	// /frontier's price band reads it (FrontierCostCap).
+	IndexCostPerTask float64
 }
 
 // legAAPatterns maps each leg to ordered lowercase substrings matched against
@@ -43,8 +49,8 @@ var legAAPatterns = map[Leg][]string{
 	LegLuna:     {"gpt-6-luna", "gpt-5-6-luna"},              // likewise 5.6 Luna until GPT-6 Luna is scored
 	LegGrok:     {"grok-build", "grok build"},
 	LegGrokMax:  {"grok-4-7", "grok-4-6"},
-	LegClaude:   {"claude-opus-5"}, // the Opus 5 row when the feed lacks 5.5 or lists it unscored, as grok-max reads 4.6 until 4.7 is scored
-	LegCodexCLI: {"gpt-6-astra"},
+	LegClaude:   {"claude-opus-5"},                // the Opus 5 row when the feed lacks 5.5 or lists it unscored, as grok-max reads 4.6 until 4.7 is scored
+	LegCodexCLI: {"gpt-6-2-astra", "gpt-6-astra"}, // the 6.3 xhigh row first (registry AA), then earlier Astras
 	LegGemini:   {"gemini-3-7-flash"},
 	LegKimi:     {"kimi-k3-1-pro", "kimi-k3"}, // K3.1 until the feed scores it, then the K3 row
 	LegGLM:      {"glm-5-3"},
@@ -151,9 +157,15 @@ type DomainPriors map[string]float64
 // intelligence index (the prose domains have no benchmark of their own),
 // all ← the mean of the two. Legs with no row are skipped.
 func ProposeDomainPriors(models []AAModel) (map[Leg]DomainPriors, error) {
+	// AA stopped publishing its Coding Index (the v2 language-models list
+	// returns it null, 2026-12): the priors then scale on the intelligence
+	// index alone, and a feed that still carries coding scores uses both.
 	anchor, ok := MatchAACoding(models, LegClaude)
-	if !ok || anchor.CodingIndex == 0 || anchor.IntelligenceIndex == 0 {
-		return nil, errors.New("claude (anchor model) not found in benchmark data with both indices - cannot scale priors")
+	if !ok || anchor.IntelligenceIndex == 0 {
+		anchor, ok = MatchAA(models, LegClaude)
+	}
+	if !ok || anchor.IntelligenceIndex == 0 {
+		return nil, errors.New("claude (anchor model) not found in benchmark data with an intelligence index - cannot scale priors")
 	}
 	top := qualityPriorDefaults[LegClaude]
 	scale := func(v, ref float64) float64 {
@@ -173,6 +185,9 @@ func ProposeDomainPriors(models []AAModel) (map[Leg]DomainPriors, error) {
 	out := map[Leg]DomainPriors{}
 	for _, leg := range AllLegs {
 		m, ok := MatchAACoding(models, leg)
+		if !ok {
+			m, ok = MatchAA(models, leg)
+		}
 		if !ok {
 			continue
 		}

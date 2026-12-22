@@ -50,10 +50,12 @@ func HighestCLI(ctx context.Context, leg Leg, dir string) (ModelTarget, error) {
 	case LegErgo:
 		target, err = highestKiro(ctx, dir)
 	case LegGeminiCLI:
-		// Carbon accepts an explicit model ID even when the CLI's fallback
-		// catalog only lists Flash and older Pro models.
+		// The Gemini 4 models take an explicit model ID even though the
+		// CLI's catalog only lists Flash and older Pro models. Neon at XHIGH
+		// is Google's top of the line (AA v5.1: 59, against Carbon's 55 at
+		// HIGH, its own ceiling), 2026-12-21.
 		if _, err = exec.LookPath("gemini"); err == nil {
-			target = ModelTarget{Model: geminiCarbonModel, Effort: "HIGH"}
+			target = ModelTarget{Model: geminiNeonModel, Effort: geminiTopLevel[geminiNeonModel]}
 		}
 	default:
 		return target, fmt.Errorf("/%s does not provide a /max model selector", CLIWord(leg))

@@ -204,29 +204,33 @@ var defaultLegSpecs = []LegSpec{
 	{ID: LegGrokMax, Transport: TransportOpencode, Provider: "xai", Model: "grok-4.7", AA: "grok-4-7",
 		PriceIn: 2, PriceOut: 6, Ctx: 500000, Vision: true, Frontier: true, Subscription: true, Prior: 8.7, Display: "Grok Max (captain · opencode, grok-4.7)",
 		Note: "grok-4.7 on the SuperGrok credential; frontier-class with 2× time budget. The performance index sets its /frontier order. The grok leg handles routine edits"},
-	{ID: LegCodexCLI, Transport: TransportCodexCLI, Model: "gpt-6-astra", AA: "gpt-6-astra-xhigh",
+	{ID: LegCodexCLI, Transport: TransportCodexCLI, Model: "gpt-6-astra", AA: "gpt-6-3-astra-xhigh",
 		Ctx: 1050000, Vision: true, Frontier: true, Subscription: true, Prior: 9.3, Display: "Codex CLI (captain · codex exec, gpt-6-astra)",
 		Tiers: map[Tier]string{TierCheap: "gpt-6-sol"},
 		Note:  "gpt-6-astra via the Codex CLI (reasoning effort follows the request: /frontier xhigh, /quality high, else the difficulty rating), ChatGPT sub quota (5h+weekly windows); frontier-class like claude and SLOW (minutes per turn, double time budget) - reserve for the hardest architecture/debugging/reasoning, never routine edits; a second frontier opinion with a different refusal profile than claude. Stays on astra: codex exec refused gpt-6.1-sol for ChatGPT accounts on 2026-09-30, while opencode (the codex leg) serves it"},
 	{ID: LegClaude, Transport: TransportClaudeCLI, Model: "claude-opus", AA: "claude-opus-5-5",
 		Ctx: 1000000, Vision: true, Subscription: true, Prior: 9.5, Display: "Claude (captain · claude -p)",
 		Tiers: map[Tier]string{TierCheap: "sonnet", TierFrontier: "opus"},
-		Note:  "Claude Opus 5.5 via Max sub (the `opus` alias on Claude Code 2.1.280+; 5h+weekly windows, no extra-usage spend); Anthropic's go-to for long-running agentic coding, /frontier runs it at max effort (reads the Opus 5 AA row when the feed lacks 5.5; CAPTAIN_FRONTIER_MODEL=fable brings Fable 5.1 back); architecture, gnarly debugging, escalation apex"},
+		Note:  "Claude Opus 5.5 via Max sub (the `opus` alias on Claude Code 2.1.280+; 5h+weekly windows, no extra-usage spend); Anthropic's go-to for long-running agentic coding, /frontier runs it at xhigh (reads the Opus 5 AA row when the feed lacks 5.5; CAPTAIN_FRONTIER_MODEL=fable brings Fable 5.1 back); architecture, gnarly debugging, escalation apex. /frontier runs it at xhigh since 2026-12-21; max is /max's"},
 	// The route pins (legwords.go): one model on one named route, run only
 	// when named. Like openshell they carry no worker prior: no rung needs
 	// one, and their scorecards start from their own runs.
 	{ID: LegGrokCLI, Transport: TransportGrokCLI, Model: "grok-4.7", AA: "grok-4-7",
 		Ctx: 262144, Vision: true, Subscription: true, NamedOnly: true, Display: "Grok CLI (captain · grok -p, Grok Build)",
 		Note: "xAI's own Grok Build CLI on this host (grok -p, grok-4.7 - its default once signed in, the model grok-max runs; grok-4.7-build-fast and grok-4.6 are also offered, CAPTAIN_GROK_CLI_MODEL pins one), on its own login (~/.grok/auth.json, `grok login`) or XAI_API_KEY; runs only when named (/grok-cli). The grok and grok-max legs are xAI through opencode"},
-	{ID: LegCarbon, Transport: TransportOpencode, Provider: "openrouter", Model: "google/" + geminiCarbonModel, AA: geminiCarbonModel,
-		PriceIn: 2, PriceOut: 10, Ctx: 1048576, Vision: true, Open: boolp(false), Frontier: true, Prior: 9.5,
-		// Medium work at most: Carbon tops the frontier scores, so the
-		// high-complexity pick sent it every long task, and nine of those
-		// failed with nothing kept (stall kills, and Google's 400 on a request
-		// ending with a model turn, 11-14 Nov). /carbon still forces it.
-		MaxClass: ClassMedium,
-		Display:  "Gemini 4 Carbon (captain · OpenRouter)",
-		Note:     "Gemini 4 Carbon via OpenRouter, paid per token ($2/M in, $10/M out introductory on 2026-11-10). Frontier-class with 2× time budget and 1,048,576 context. Joins /frontier for medium work and below (max_class medium: long high-complexity runs failed); /carbon selects it directly at any class. The gemini leg stays Flash"},
+	// carbon and neon run on the Gemini CLI (gemini -p -m <model>) on this
+	// host's Google login, like gemini-cli but on automatic routing. Off
+	// OpenRouter and off the medium-work cap since 2026-12-21: Carbon's
+	// direct-CLI runs held up on long work where the OpenRouter route stalled
+	// (11-14 Nov), and Neon shares the route.
+	{ID: LegCarbon, Transport: TransportGeminiCLI, Model: geminiCarbonModel, AA: geminiCarbonModel,
+		PriceIn: 4, PriceOut: 20, Ctx: 1048576, Vision: true, Open: boolp(false), Prior: 9.5,
+		Display: "Gemini 4 Carbon (captain · gemini -p, gemini-4-carbon)",
+		Note:    "Gemini 4 Carbon through the Gemini CLI on this host's login (gemini -p -m gemini-4-carbon; CAPTAIN_CARBON_MODEL pins another), no OpenRouter. Any complexity since 2026-12-21. Out of /frontier by price (AA v5.1: 55 at high for $8.80 a task, against Neon's 59 for $7.52); /carbon forces it, /max /gemini-cli runs it at its highest effort"},
+	{ID: LegNeon, Transport: TransportGeminiCLI, Model: geminiNeonModel, AA: geminiNeonModel, // the plain row is Neon at its top effort, xhigh
+		PriceIn: 3, PriceOut: 15, Ctx: 1048576, Vision: true, Open: boolp(false), Frontier: true, Prior: 9.3,
+		Display: "Gemini 4 Neon (captain · gemini -p, gemini-4-neon)",
+		Note:    "Gemini 4 Neon through the Gemini CLI on this host's login (gemini -p -m gemini-4-neon; CAPTAIN_NEON_MODEL pins another), no OpenRouter. Google's /frontier leg from 2026-12-21: AA v5.1 scores it 59 at xhigh, above Opus 5.5 at max (55), for $7.52 per index task - inside the price band (frontier_band.go). Any complexity; /neon forces it"},
 	// gemini-cli and ergo are named-only CLI legs that run on this host with
 	// their own credential stores. They never appear on automatic routing or
 	// in /oss.
@@ -234,7 +238,7 @@ var defaultLegSpecs = []LegSpec{
 		Ctx: 1048576, Vision: true, NamedOnly: true, Display: "Gemini CLI (captain · gemini -p, auto)",
 		MaxClass: ClassHigh,
 		Note:     "Google's Gemini CLI on this host (gemini -p --output-format stream-json, defaults to `auto`; CAPTAIN_GEMINI_CLI_MODEL pins one), on its own login (gcloud auth application-default login) or GOOGLE_GENAI_API_KEY; runs only when named (/gemini-cli). Not multimodal here because the headless JSON mode sends text prompts over a pipe. Uses --approval-mode yolo for typed turns."},
-	{ID: LegErgo, Transport: TransportErgoCLI, Model: "amazon-ergo", AA: "",
+	{ID: LegErgo, Transport: TransportErgoCLI, Model: "amazon-ergo", AA: "amazon-ergo",
 		Ctx: 131072, NamedOnly: true, Open: boolp(true), Display: "Ergo (captain · kiro-cli chat, amazon-ergo)",
 		MaxClass: ClassHigh,
 		Note:     "Amazon Ergo through Kiro CLI on this host (kiro-cli chat --v3 --no-interactive --model amazon-ergo; CAPTAIN_ERGO_MODEL and CAPTAIN_ERGO_EFFORT pin model and effort), via https://kiro.dev/docs/cli/. Ergo has no coding-agent binary of its own; Kiro is the agent. Runs only when named (/ergo, /ergo-cli). Not multimodal because Kiro does not support vision flags in headless mode."},

@@ -450,7 +450,7 @@ func TestDoctorReportsTheRankingsAgeAndFlaggedLegs(t *testing.T) {
 		aaKey:          func() string { return "" },
 	})
 	out := sb.String()
-	assert.Contains(t, out, "ranking    compiled snapshot 2026-09-22", "where the ranking comes from")
+	assert.Contains(t, out, "ranking    compiled snapshot 2026-12-21", "where the ranking comes from")
 	assert.Contains(t, out, "no Artificial Analysis key", "and that it cannot get fresher until a key is set")
 	assert.Contains(t, out, "⇡ gemini    gemini-3-8-flash (41) outscores gemini-3-7-flash (39)", "the pins the feed has flagged")
 
