@@ -149,22 +149,30 @@ Shield's audit rows for that sandbox and keeps two amounts apart:
 
 - `charged_usd` is what the priced responses cost, and `charged_by_source` says
   where each part came from: `provider` for the provider's own `usage.cost`,
-  `list_price` for Shield's price of an Anthropic reply's token counts.
-  `priced_responses` says how many of the `requests` that covers.
+  `list_price` for Shield's price of an Anthropic reply's token counts, and
+  `rate_limited` at $0 for requests a capped Shield refunded because the
+  provider turned them away with HTTP 429 (their rows say `rate_limited` and
+  `settled_usd` 0). An uncapped Shield marks no refunds, so there a 429 reply
+  counts as unpriced. `priced_responses` says how many of the `requests` that
+  covers.
 - `committed_usd` is what a capped Shield holds against its cap: each request at
-  its bill once a priced response settled it, else at its whole reservation. It
+  its bill once a priced response settled it, at zero once Shield refunded it
+  after a 429, else at its whole reservation. It
   is an upper bound, not a bill, and `null` when Shield has no cap. A blocked
   delivery keeps its settled amount here, and counts as unpriced.
 
 The attempt's `call` charge in `state.json` reads `measured` with `charged_usd`
 only when every request was priced and the charge is above $0; its
 `price_source` is `shield:` and the sources joined by `+`, such as
-`shield:provider`. A turn priced at $0 in all reads `unknown`, with no source,
-as a sandbox worker's $0 bill does; `attached.json` still has its sources.
+`shield:provider` or `shield:provider+rate_limited`. A turn priced at $0 in all
+reads `unknown`, with no source, as a sandbox worker's $0 bill does, and so does
+one whose every request was refunded after a 429; `attached.json` still has its
+sources.
 Otherwise it charges
 `committed_usd` as `estimated`, with `price_source` `shield-committed`, as a
-sandbox worker does. With neither, the cost is `unknown`. Captain takes only the sources `provider` and
-`list_price`, amounts of $0 or more and under $1,000, as Shield writes them,
+sandbox worker does. With neither, the cost is `unknown`. Captain takes only the
+sources `provider`, `list_price` and `rate_limited`, the last at $0 only, amounts
+of $0 or more and under $1,000, as Shield writes them,
 and a `charged_usd` that is the sum of `charged_by_source`; any other value in
 `attached.json` leaves the cost `unknown`. Attached mode refuses
 a strict dollar cap, so the gateway Shield's own cap, if any, is not the task's.
@@ -213,6 +221,20 @@ run keeps its verified export evidence across ledger reloads, but the CLI and
 handoff label it **verified unchanged snapshot** and offer nothing to apply.
 An edit followed by a review still exports the earlier edits against the original
 revision. Review text is evidence to read, not an automated approval gate.
+
+Captain reads a passing task's `answer.txt` whole, up to 8,192 bytes. The task
+pilot writes the worker's last text there in UTF-8. A longer answer keeps its
+last bytes within that limit, cut on a character boundary, after a first line
+such as `[cut 1234 bytes]`. A blank answer is written empty, without that line.
+A task whose answer is missing, unreadable or longer fails instead of landing
+without it. For an answer that is too long the error gives its size, the limit
+and the file's path; otherwise it gives the read error and the task's record
+folder, which is kept. A review whose answer is empty or only whitespace, after
+a `[cut N bytes]` line if it has one, fails too, with its record folder: its
+findings are what it delivers. An edit whose worker wrote no report still lands,
+because its verified patch is what it delivers; if it meets a conflict, the
+director's brief says "(the worker wrote no report)". An attached turn's answer
+is not cut, and fails the turn the same way.
 
 ## Tool inputs and prompts, exactly
 

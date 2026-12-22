@@ -43,7 +43,7 @@ const (
 	openShellTeamLimit   = 256 << 10
 	openShellReportLimit = 1 << 20
 	openShellPatchLimit  = 1 << 20 // task.py PATCH_LIMIT: the pilot refuses larger exports
-	openShellAnswerLimit = 8 << 10
+	openShellAnswerLimit = 8 << 10 // task.py ANSWER_LIMIT: the pilot keeps the answer's last bytes within it
 	openShellFileLimit   = 8 << 20 // per evidence file and per pilot log
 	openShellMaxTasks    = 64
 	openShellArgLimit    = 1024 // task.py: every verify argument is 1-1024 characters
@@ -934,6 +934,22 @@ func openRegular(file string) (*os.File, error) {
 	return f, nil
 }
 
+// openShellFileSize is the size of a file readOpenShellFile would open, or
+// -1 for one it refuses, such as a symlink: the size behind a link is not the
+// file's own.
+func openShellFileSize(file string) int64 {
+	f, err := openRegular(file)
+	if err != nil {
+		return -1
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return -1
+	}
+	return info.Size()
+}
+
 // readOpenShellFile reads at most limit bytes of a regular file, and fails
 // rather than truncate.
 func readOpenShellFile(file string, limit int64) ([]byte, error) {
@@ -1058,9 +1074,20 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 	if !slices.Equal(files, sortedCopy(e.ChangedFiles)) {
 		return errors.New("export: the patch changes other files than the report lists")
 	}
-	if answer, err := readOpenShellFile(filepath.Join(state, "answer.txt"), openShellAnswerLimit); err == nil {
-		res.answer = string(answer)
+	answerFile := filepath.Join(state, "answer.txt")
+	answer, err := readOpenShellFile(answerFile, openShellAnswerLimit)
+	if err != nil {
+		// A passing task without its answer is not a success. The answer is
+		// not cut here, which could drop what matters, nor lost: runTask keeps
+		// the state of a failed task, and the file with it.
+		return openShellAnswerError(answerFile, err, "task", "the task")
 	}
+	if t.Mode == "review" && openShellBlankAnswer(string(answer)) {
+		// A review's findings are its answer: a blank one delivered nothing.
+		// An edit delivers its verified patch, so it lands without a report.
+		return fmt.Errorf("openshell: the review passed but produced no answer; record %s", state)
+	}
+	res.answer = string(answer)
 	verifyLog, _ := readOpenShellFile(filepath.Join(state, "recovery-verify.log"), openShellFileLimit)
 
 	r.landing.Lock()
@@ -1089,6 +1116,31 @@ func (r *OpenShellRunner) land(ctx context.Context, teamID string, t OpenShellTa
 	m.RecordCheck(t.Verify, e.Verify.ExitCode, true, string(verifyLog))
 	res.Manifest, res.worktree = &m, wt
 	return nil
+}
+
+// openShellCutMarker is the first line task.py's answer_tail (CUT_MARKER)
+// writes over the tail of an answer it cut, exactly: a count of one or more
+// bytes, without leading zeros.
+var openShellCutMarker = regexp.MustCompile(`\A\[cut [1-9][0-9]* bytes\]\n`)
+
+// openShellBlankAnswer reports whether an answer holds no text besides
+// whitespace and the pilot's cut marker.
+func openShellBlankAnswer(answer string) bool {
+	if loc := openShellCutMarker.FindStringIndex(answer); loc != nil {
+		answer = answer[loc[1]:]
+	}
+	return strings.TrimSpace(answer) == ""
+}
+
+// openShellAnswerError says why a passing task's or turn's answer was not
+// delivered and where it is. unit names what the limit is for ("task" or
+// "turn") and run names what passed ("the task", "the attached run").
+func openShellAnswerError(file string, err error, unit, run string) error {
+	if size := openShellFileSize(file); size > openShellAnswerLimit {
+		return fmt.Errorf("openshell: the answer is %d bytes, over the %d-byte limit for a %s, and was not delivered; read it in %s",
+			size, openShellAnswerLimit, unit, file)
+	}
+	return fmt.Errorf("openshell: %s passed but its answer could not be read (%v); record %s", run, err, filepath.Dir(file))
 }
 
 // checkOpenShellPatch returns the files a patch changes, sorted, when it holds
@@ -1258,8 +1310,12 @@ func (r *OpenShellRunner) arbitrate(ctx context.Context, teamID string, group []
 		if rep := res.Report; rep != nil && rep.WorkerAttempts != nil {
 			evidence += fmt.Sprintf("; %d worker attempt(s); inference %s", *rep.WorkerAttempts, rep.Inference)
 		}
+		report := res.answer
+		if openShellBlankAnswer(report) {
+			report = "(the worker wrote no report)"
+		}
 		contenders[m.Worker] = Contender{Leg: Leg(m.Leg), Files: m.ChangedFiles, Evidence: evidence,
-			Text: "Patch:\n" + truncateStr(string(diff), 2000) + "\n\nThe worker's own report (unverified):\n" + res.answer}
+			Text: "Patch:\n" + truncateStr(string(diff), 2000) + "\n\nThe worker's own report (unverified):\n" + report}
 	}
 	for f := range files {
 		ruling.Files = append(ruling.Files, f)

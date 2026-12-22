@@ -104,6 +104,17 @@ func TestOpenShellChecksMatchTheTaskPilot(t *testing.T) {
 	assert.Equal(t, names, openShellTaskChecks)
 	assert.Contains(t, string(source), "VERIFY_CHECKS = TASK_CHECKS[:8]")
 	assert.Equal(t, names[:8], openShellVerifyChecks)
+	limit := regexp.MustCompile(`(?m)^ANSWER_LIMIT = (\d+)\b`).FindSubmatch(source)
+	require.NotNil(t, limit)
+	assert.Equal(t, strconv.Itoa(openShellAnswerLimit), string(limit[1]), "the pilot cuts the answer to the bytes Captain reads")
+	marker := regexp.MustCompile(`(?m)^CUT_MARKER = ("[^"]*")`).FindSubmatch(source)
+	require.NotNil(t, marker)
+	format, err := strconv.Unquote(string(marker[1]))
+	require.NoError(t, err)
+	for _, n := range []string{"1", "27", "8193"} {
+		written := strings.Replace(format, "{}", n, 1)
+		assert.Equal(t, written, openShellCutMarker.FindString(written+"  \n"), "Captain sets aside the marker the pilot writes, whole")
+	}
 }
 
 // The example teams must load, and every path they name must exist in their
@@ -358,6 +369,10 @@ func fakeOpenShellPilot(args []string) int {
 		// whether a bill exceeded its reservation.
 		Committed *float64 `json:"committed"`
 		Breach    bool     `json:"breach"`
+		// The worker's answer in place of the default, or none at all.
+		Answer     *string `json:"answer"`
+		NoAnswer   bool    `json:"no_answer"`
+		AnswerLink bool    `json:"answer_link"` // answer.txt is a symlink to a file over the limit
 	}
 	instruction := spec.Prompt
 	// A director-planned worker's prompt carries its instruction as the
@@ -441,7 +456,16 @@ func fakeOpenShellPilot(args []string) int {
 	answer := fmt.Sprintf("args=%s\nsentinel=%t\nkey=%t\n", strings.Join(args[2:], " "),
 		os.Getenv("CAPTAIN_OPENSHELL_SENTINEL") != "", os.Getenv("OPENROUTER_API_KEY") != "")
 	os.WriteFile(filepath.Join(state, "result.patch"), patch, 0o600)
-	os.WriteFile(filepath.Join(state, "answer.txt"), []byte(answer), 0o600)
+	if do.Answer != nil {
+		answer = *do.Answer
+	}
+	switch {
+	case do.AnswerLink:
+		os.WriteFile(filepath.Join(state, "big.txt"), []byte(strings.Repeat("x", openShellAnswerLimit+1)), 0o600)
+		os.Symlink(filepath.Join(state, "big.txt"), filepath.Join(state, "answer.txt"))
+	case !do.NoAnswer:
+		os.WriteFile(filepath.Join(state, "answer.txt"), []byte(answer), 0o600)
+	}
 	os.WriteFile(filepath.Join(state, "recovery-verify.log"), []byte("OK\n"), 0o600)
 	return finish(0)
 }
@@ -625,6 +649,149 @@ func TestOpenShellRunTeamLandsWhatHoldsUp(t *testing.T) {
 	assert.Equal(t, "pass", saved.Verdict)
 	assert.Equal(t, IntegrationConflicted, saved.Candidate.Status)
 	assert.Equal(t, IntegrationClean, saved.Landed.Status)
+}
+
+// The answer limit is in bytes. A passing task whose answer cannot be read
+// whole fails and names the file, which is kept: dropping the answer without
+// a word would let a run that lost it count as a success.
+func TestOpenShellAnswerAtTheByteLimit(t *testing.T) {
+	r := newFakeOpenShell(t)
+	answer := func(text string) string {
+		data, err := json.Marshal(text)
+		require.NoError(t, err)
+		return string(data)
+	}
+	exact := strings.Repeat("é", openShellAnswerLimit/2) // 4,096 characters, 8,192 bytes
+	over := exact + "x"                                  // 4,097 characters, 8,193 bytes
+	run, err := r.RunTeam(context.Background(), OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("t1", "cerebras", `{"write":{"a.txt":"a1\n"},"answer":`+answer(exact)+`}`, "a", "a.txt"),
+		fakeOpenShellTask("t2", "cerebras", `{"write":{"b.txt":"b2\n"},"answer":`+answer(over)+`}`, "b", "b.txt"),
+		fakeOpenShellTask("t3", "cerebras", `{"write":{"c.txt":"c3\n"},"no_answer":true}`, "c", "c.txt"),
+	}})
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 3)
+
+	assert.Equal(t, OpenShellLanded, run.Tasks[0].Outcome, run.Tasks[0].Error)
+	assert.Equal(t, exact, run.Tasks[0].answer, "exactly 8,192 bytes is delivered whole")
+
+	assert.Equal(t, OpenShellFailed, run.Tasks[1].Outcome, "an answer over the limit is not dropped in silence")
+	file := filepath.Join(run.Tasks[1].State, "answer.txt")
+	assert.Equal(t, fmt.Sprintf("openshell: the answer is 8193 bytes, over the 8192-byte limit for a task, and was not delivered; read it in %s", file),
+		run.Tasks[1].Error)
+	kept, err := os.ReadFile(file)
+	require.NoError(t, err, "the failed task's state, and its answer, are kept")
+	assert.Equal(t, over, string(kept))
+
+	assert.Equal(t, OpenShellFailed, run.Tasks[2].Outcome, "a passing task without its answer is not a success")
+	assert.Contains(t, run.Tasks[2].Error, "openshell: the task passed but its answer could not be read (")
+	assert.Contains(t, run.Tasks[2].Error, "; record "+run.Tasks[2].State)
+
+	assert.Equal(t, []string{"a.txt"}, run.Integrated.ChangedFiles, "only the delivered task lands")
+}
+
+// A review's answer is its findings, so a review that passes with a blank
+// answer has delivered nothing and fails. An edit delivers its verified patch:
+// one whose worker wrote no report still lands, and the director's brief says
+// the report is missing rather than showing a blank.
+func TestOpenShellBlankAnswerFailsAReviewOnly(t *testing.T) {
+	r := newFakeOpenShell(t)
+	var seen map[string]Contender
+	r.DirectorName = "fake"
+	r.Director = func(_ context.Context, _ string, contenders map[string]Contender) (Ruling, error) {
+		seen = contenders
+		return Ruling{Winner: "e2", Reason: "either will do"}, nil
+	}
+	team := OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("r1", "cerebras", `{"answer":""}`, "a"),
+		fakeOpenShellTask("r2", "cerebras", `{"answer":" \n\t\n"}`, "a"),
+		fakeOpenShellTask("r3", "cerebras", `{"answer":"\nno findings; check a passes"}`, "a"),
+		fakeOpenShellTask("e1", "cerebras", `{"write":{"a.txt":"a1\n"},"answer":""}`, "a", "a.txt"),
+		fakeOpenShellTask("e2", "cerebras", `{"write":{"b.txt":"b2\n"},"answer":"  \n"}`, "b", "b.txt"),
+		fakeOpenShellTask("e3", "cerebras", `{"write":{"b.txt":"b3\n"}}`, "b", "b.txt"),
+	}}
+	for i := range team.Tasks[:3] {
+		team.Tasks[i].Mode, team.Tasks[i].Allowed = "review", nil
+	}
+	run, err := r.RunTeam(context.Background(), team)
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 6)
+
+	for _, res := range run.Tasks[:2] {
+		assert.Equal(t, OpenShellFailed, res.Outcome, res.Task)
+		assert.Equal(t, "openshell: the review passed but produced no answer; record "+res.State, res.Error, res.Task)
+		assert.FileExists(t, filepath.Join(res.State, "answer.txt"), "the failed review's state is kept")
+	}
+	assert.Equal(t, OpenShellUnchanged, run.Tasks[2].Outcome, run.Tasks[2].Error)
+	assert.Equal(t, "\nno findings; check a passes", run.Tasks[2].answer, "an answer blank only at its start is delivered")
+
+	assert.Equal(t, OpenShellLanded, run.Tasks[3].Outcome, "an edit without a report still lands: %s", run.Tasks[3].Error)
+	assert.Equal(t, "", run.Tasks[3].answer)
+	assert.Equal(t, OpenShellLanded, run.Tasks[4].Outcome, run.Tasks[4].Error)
+	assert.Equal(t, OpenShellDropped, run.Tasks[5].Outcome)
+	require.Contains(t, seen, "e2")
+	assert.True(t, strings.HasSuffix(seen["e2"].Text, "The worker's own report (unverified):\n(the worker wrote no report)"), seen["e2"].Text)
+	assert.Contains(t, seen["e3"].Text, "The worker's own report (unverified):\nargs=", "a report is passed on as written")
+}
+
+// The pilot puts "[cut N bytes]" first in an answer it cut. Over a blank tail
+// that line is not a finding, so such a review still fails; only the marker
+// exactly as the pilot writes it is set aside.
+func TestOpenShellCutMarkerAloneIsNoAnswer(t *testing.T) {
+	r := newFakeOpenShell(t)
+	var seen map[string]Contender
+	r.DirectorName = "fake"
+	r.Director = func(_ context.Context, _ string, contenders map[string]Contender) (Ruling, error) {
+		seen = contenders
+		return Ruling{Winner: "e1", Reason: "either will do"}, nil
+	}
+	answer := func(text string) string {
+		data, err := json.Marshal(text)
+		require.NoError(t, err)
+		return `{"answer":` + string(data) + `}`
+	}
+	team := OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("r1", "cerebras", answer("[cut 9000 bytes]\n  \n\t"), "a"),
+		fakeOpenShellTask("r2", "cerebras", answer("[cut 9000 bytes]\nfinding: a is fine"), "a"),
+		fakeOpenShellTask("r3", "cerebras", answer("[cut scope] no findings"), "a"),
+		fakeOpenShellTask("r4", "cerebras", answer("[cut 012 bytes]\n"), "a"), // not the pilot's marker
+		fakeOpenShellTask("r5", "cerebras", answer("[cut 9000 bytes]  \n"), "a"),
+		// A marker-shaped line after the text is the worker's own, not the pilot's.
+		fakeOpenShellTask("r6", "cerebras", answer("finding: x\n[cut 12 bytes]\n"), "a"),
+		fakeOpenShellTask("e1", "cerebras", `{"write":{"b.txt":"b1\n"},"answer":"[cut 9000 bytes]\n   "}`, "b", "b.txt"),
+		fakeOpenShellTask("e2", "cerebras", `{"write":{"b.txt":"b2\n"}}`, "b", "b.txt"),
+	}}
+	for i := range team.Tasks[:6] {
+		team.Tasks[i].Mode, team.Tasks[i].Allowed = "review", nil
+	}
+	run, err := r.RunTeam(context.Background(), team)
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 8)
+
+	assert.Equal(t, OpenShellFailed, run.Tasks[0].Outcome, "the marker over a blank tail is no answer")
+	assert.Equal(t, "openshell: the review passed but produced no answer; record "+run.Tasks[0].State, run.Tasks[0].Error)
+	for _, res := range run.Tasks[1:6] {
+		assert.Equal(t, OpenShellUnchanged, res.Outcome, "%s: %s", res.Task, res.Error)
+	}
+	assert.Equal(t, "[cut 9000 bytes]\nfinding: a is fine", run.Tasks[1].answer, "a cut answer is delivered with its marker")
+	assert.Equal(t, "finding: x\n[cut 12 bytes]\n", run.Tasks[5].answer, "only a first line is taken for the marker")
+	assert.Equal(t, OpenShellLanded, run.Tasks[6].Outcome, "an edit without a report still lands: %s", run.Tasks[6].Error)
+	require.Contains(t, seen, "e1")
+	assert.True(t, strings.HasSuffix(seen["e1"].Text, "The worker's own report (unverified):\n(the worker wrote no report)"), seen["e1"].Text)
+}
+
+// A symlinked answer.txt is refused unread, whatever it points at, so the
+// error must not report the size of the file behind the link.
+func TestOpenShellSymlinkedAnswerIsUnreadable(t *testing.T) {
+	r := newFakeOpenShell(t)
+	run, err := r.RunTeam(context.Background(), OpenShellTeam{Schema: 1, ID: "demo", Tasks: []OpenShellTask{
+		fakeOpenShellTask("t1", "cerebras", `{"write":{"a.txt":"a1\n"},"answer_link":true}`, "a", "a.txt"),
+		fakeOpenShellTask("t2", "cerebras", `{"write":{"b.txt":"b2\n"}}`, "b", "b.txt"), // a run needs one landed task
+	}})
+	require.NoError(t, err)
+	require.Len(t, run.Tasks, 2)
+	assert.Equal(t, OpenShellFailed, run.Tasks[0].Outcome)
+	assert.Contains(t, run.Tasks[0].Error, "openshell: the task passed but its answer could not be read (")
+	assert.NotContains(t, run.Tasks[0].Error, "8193 bytes", "the size behind the link is not the answer's")
 }
 
 func TestOpenShellRunRecordsProvenance(t *testing.T) {
