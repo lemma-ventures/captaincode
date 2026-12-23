@@ -403,10 +403,13 @@ records `login:<cli>` with the signing user and credential only.
 
 ## Trust and separate decisions
 
-The inbox hands the exact signed text to the existing TUI consumer. A TUI must
-be open to consume it. The brain keeps the verified grant outside client
-fields, checks the exact text again when the turn starts, resets the sent quota, and puts
-its grant ID into the worker contract.
+When an open TUI takes a signed prompt, it receives the original text inside
+a delivery receipt. The prompt stays pending until the brain receives that
+receipt from the same session and checks the original folder, text and live
+grant. Identical prompts have separate delivery IDs. An accepted receipt is
+consumed once. The worker receives the original task and its grant ID.
+An expired approval is recorded as failed. A TUI acknowledgment records
+admission to the brain, not the outcome of the worker.
 
 A verified signed prompt is a typed turn (operator decision, 23 October): the
 same tools, folders, task routing and publishing rules as a prompt typed in

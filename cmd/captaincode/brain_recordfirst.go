@@ -135,13 +135,6 @@ func (b *brain) recordPending(dir string, skip map[string]bool) (why string, key
 			why = desc
 		}
 	}
-	seen := map[string]bool{}
-	for _, e := range sqList("pending") {
-		if isRecordTask(e.Text) && time.Since(e.At) < inboxTTL && sameRepo(e.Dir, dir) {
-			seen[e.ID] = true
-			note("id:"+e.ID, "signed, queued: "+promptPeek(e.Text))
-		}
-	}
 	b.inbox.mu.Lock()
 	type held struct {
 		it     inboxItem
@@ -159,6 +152,21 @@ func (b *brain) recordPending(dir string, skip map[string]bool) (why string, key
 		}
 	}
 	b.inbox.mu.Unlock()
+	// A signed record remains on disk until admitted. Its in-memory TUI
+	// handoff owns the grace period, just as for an unsigned record.
+	tuiHanded := map[string]bool{}
+	for _, h := range items {
+		if h.handed && h.it.toTUI {
+			tuiHanded[h.it.ID] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, e := range sqList("pending") {
+		if !tuiHanded[e.ID] && isRecordTask(e.Text) && time.Since(e.At) < inboxTTL && sameRepo(e.Dir, dir) {
+			seen[e.ID] = true
+			note("id:"+e.ID, "signed, queued: "+promptPeek(e.Text))
+		}
+	}
 	for _, h := range items {
 		if !isRecordTask(h.it.Text) || seen[h.it.ID] || !sameRepo(h.it.Dir, dir) {
 			continue

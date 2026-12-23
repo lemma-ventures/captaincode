@@ -237,6 +237,7 @@ func (b *brain) runQueued(w http.ResponseWriter, r *http.Request, req oaiChatReq
 				return
 			}
 			ctx := context.WithValue(r.Context(), queuedKey{}, true)
+			ctx = context.WithValue(ctx, deliverySessionKey{}, r.Header.Get(turnHeader))
 			ctx = context.WithValue(ctx, queuedSteerKey{}, req.ws.Steer)
 			b.chatCompletions(cap, chatRequestFrom(ctx, sub))
 		}()
@@ -277,6 +278,20 @@ type queueStep struct{ text string }
 // the steps and one line saying what changed, empty when nothing did.
 // CAPTAIN_QUEUE_ORDER=off runs the queue as typed.
 func (b *brain) planQueue(req oaiChatReq, pending []int) ([]queueStep, string) {
+	// A signed turn must arrive byte for byte, independently of adjacent notes.
+	for _, idx := range pending {
+		if _, _, marked := splitDelivery(messageText(req.Messages[idx].Content)); marked {
+			order, _ := recordsFirst(pending, func(i int) bool {
+				body, _, _ := splitDelivery(messageText(req.Messages[i].Content))
+				return isRecordTask(body)
+			})
+			steps := make([]queueStep, 0, len(order))
+			for _, i := range order {
+				steps = append(steps, queueStep{text: messageText(req.Messages[i].Content)})
+			}
+			return steps, ""
+		}
+	}
 	items := make([]captaincode.QueueItem, len(pending))
 	prompts := 0
 	for i, idx := range pending {
@@ -395,7 +410,7 @@ func (b *brain) unhandled(dir string, msgs []oaiMessage, pending []int) []int {
 			fmt.Printf("captain brain: queue skips a prompt already run: %s\n", promptPeek(messageText(msgs[idx].Content)))
 			continue
 		}
-		if restatedLater(msgs, idx, pending[k+1:]) {
+		if _, _, marked := splitDelivery(messageText(msgs[idx].Content)); !marked && restatedLater(msgs, idx, pending[k+1:]) {
 			fmt.Printf("captain brain: queue skips a prompt a later one repeats: %s\n", promptPeek(messageText(msgs[idx].Content)))
 			continue
 		}

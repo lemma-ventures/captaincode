@@ -57,8 +57,9 @@ type inboxItem struct {
 	Screening bool `json:"-"`
 	// handedAt is when the item left the inbox; toTUI when a TUI took it
 	// (it may then sit queued behind that session's running turn).
-	handedAt time.Time
-	toTUI    bool
+	handedAt       time.Time
+	toTUI          bool
+	handoffSession string
 }
 
 // inboxSessionWait is how long a reply waits for its own session before any
@@ -269,35 +270,89 @@ func (ib *inbox) noteTurn(dir, text string) (string, bool) {
 	return by, sent
 }
 
+// The receipt stays with its message when OpenCode batches queued turns. It
+// selects an item, never grants authority. Recheck the original approval at use.
+const deliveryTag = "[Captain delivery "
+const deliveryEnd = "\n[End Captain delivery]"
+
+func deliveryText(it inboxItem) string {
+	return deliveryTag + it.ID + "]\n" + it.Text + deliveryEnd
+}
+
+func splitDelivery(text string) (body, id string, marked bool) {
+	if !strings.HasPrefix(text, deliveryTag) {
+		// An incomplete receipt must not be routed as a locally typed command.
+		return text, "", strings.HasSuffix(text, deliveryEnd)
+	}
+	id, rest, ok := strings.Cut(strings.TrimPrefix(text, deliveryTag), "]\n")
+	body, complete := strings.CutSuffix(rest, deliveryEnd)
+	if !ok || !complete {
+		return "", "", true
+	}
+	return body, id, true
+}
+
+type headlessDeliveryKey struct{}
+type deliverySessionKey struct{}
+
 func (ib *inbox) notePresenceTurn(dir, text string) (string, bool, *pres.Grant) {
+	return ib.admitDelivery(dir, text, "", "")
+}
+
+func (ib *inbox) admitDelivery(dir, text, session, headlessID string) (string, bool, *pres.Grant) {
+	body, id, marked := splitDelivery(text)
+	if headlessID != "" {
+		body, id, marked = text, headlessID, true
+	}
 	dir = filepath.Clean(dir)
 	ib.mu.Lock()
 	defer ib.mu.Unlock()
-	exactText := text
-	text = strings.TrimSpace(text)
 	for i, h := range ib.handed[dir] {
-		if strings.TrimSpace(h.Text) != text {
+		if marked {
+			if h.ID != id || h.Presence == nil {
+				continue
+			}
+			if h.toTUI != (headlessID == "") || (h.toTUI && h.handoffSession != session) {
+				return "presence_refused: wrong handoff session", true, nil
+			}
+			if h.Text != body {
+				return "presence_refused: signed text changed during handoff", true, nil
+			}
+			e, pending := sqRead("pending", h.ID)
+			if !pending || e.Grant != h.Presence.ID || e.Text != body || e.Dir != dir {
+				return "presence_refused: delivery is no longer pending", true, nil
+			}
+			g, valid := sqGrantValid(e)
+			if !valid {
+				sqFail(e, "approval expired or revoked before admission")
+				ib.unhandLocked(dir, h.ID)
+				return "presence_refused: expired or revoked approval", true, nil
+			}
+			if h.toTUI && !sqFinish(h.ID, "tui", "accepted by the brain from the TUI") {
+				return "presence_refused: could not record delivery", true, nil
+			}
+			ib.unhandLocked(dir, h.ID)
+			delete(ib.sent, dir)
+			if g.ReadOnly {
+				return "hub (read-only)", true, &g
+			}
+			return "", false, &g
+		}
+		if strings.TrimSpace(h.Text) != strings.TrimSpace(text) {
 			continue
 		}
-		if h.Presence != nil && h.Text != exactText {
-			return "presence_refused: signed text changed during handoff", true, nil
+		if h.Presence != nil {
+			return "presence_refused: signed delivery ID missing", true, nil
 		}
 		ib.handed[dir] = append(ib.handed[dir][:i:i], ib.handed[dir][i+1:]...)
-		if h.Presence != nil {
-			if g, e := pres.DefaultStore().Grant(h.Presence.ID); e == nil && g.Dir == dir && g.TextSHA256 == pres.HashText(h.Text) {
-				delete(ib.sent, dir)
-				if g.ReadOnly {
-					return "hub (read-only)", true, &g
-				}
-				return "", false, &g
-			}
-			return "presence_refused: expired or revoked approval", true, nil
-		}
 		by := h.Origin
 		if by == "" {
 			by = "captain send (no sender named)"
 		}
 		return by, true, nil
+	}
+	if marked {
+		return "presence_refused: unknown or already accepted delivery", true, nil
 	}
 	delete(ib.sent, dir)
 	return "", false, nil
@@ -380,14 +435,15 @@ func (ib *inbox) take(dir, session string) []inboxItem {
 			ttl = referenceTTL
 		}
 		if time.Since(it.At) < ttl {
-			if it.Presence != nil {
-				sqFinish(it.ID, "tui", "handed to the TUI")
-			}
 			if it.Kind == "reference" {
 				go refStoreSetState(it.ID, refStateDone)
 			}
-			it.handedAt, it.toTUI = time.Now(), true
-			fresh = append(fresh, it)
+			it.handedAt, it.toTUI, it.handoffSession = time.Now(), true, session
+			out := it
+			if it.Presence != nil {
+				out.Text = deliveryText(it)
+			}
+			fresh = append(fresh, out)
 			if ib.handed == nil {
 				ib.handed = map[string][]inboxItem{}
 			}

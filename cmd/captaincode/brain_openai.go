@@ -469,11 +469,7 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The prompt as typed, before the commands below are canonicalized,
 	// hoisted and stripped: its worker logs keep it for a client's Reuse. A
 	// /repeat round carries the line that started its loop.
-	if typed, _ := r.Context().Value(typedKey{}).(string); typed != "" {
-		req.ws.Typed = typed
-	} else if !round && !isTitleTurn(req.Messages) {
-		req.ws.Typed = typedTurn(lastUserRaw(req.Messages))
-	}
+	var deliveryPromptKey string
 	if !round && !isTitleTurn(req.Messages) {
 		// A turn the user typed refills the folder's inbox quota; one the
 		// inbox handed to the TUI does not (brain_inbox.go).
@@ -487,10 +483,16 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// A decision record is counted from here, before it is crossed off
 		// the inbox's handed list: a /repeat loop holds its next round
 		// until it ends (brain_recordfirst.go).
-		if isRecordTask(text) {
+		body, _, marked := splitDelivery(text)
+		if isRecordTask(body) {
 			defer b.beginRecordTurn(req.ws.Dir)()
 		}
-		by, sent, grant := b.inbox.notePresenceTurn(req.ws.Dir, text)
+		session := r.Header.Get(turnHeader)
+		if queuedSession, ok := r.Context().Value(deliverySessionKey{}).(string); ok {
+			session = queuedSession
+		}
+		headlessID, _ := r.Context().Value(headlessDeliveryKey{}).(string)
+		by, sent, grant := b.inbox.admitDelivery(req.ws.Dir, text, session, headlessID)
 		if strings.HasPrefix(by, "presence_refused:") {
 			writeErr(w, 403, by)
 			return
@@ -499,12 +501,31 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			req.ws.SentBy = by
 		}
 		if grant != nil {
+			if marked && headlessID == "" {
+				deliveryPromptKey = promptKey(req.ws.Dir, req.Messages, lastUserIndex(req.Messages))
+				req.Model = modelForTask(body, req.Model)
+			}
 			if grant.ReadOnly {
 				req.ws.ReadOnly = true
 			} else {
 				req.ws.PresenceID = grant.ID
 			}
 		}
+	}
+	// Keep receipts in the deduplication key, but out of the task and its history.
+	last := lastUserIndex(req.Messages)
+	for i, m := range req.Messages {
+		if m.Role != "user" && m.Role != "" || i == last && deliveryPromptKey == "" {
+			continue
+		}
+		if body, _, marked := splitDelivery(messageText(m.Content)); marked {
+			req.Messages[i].Content = jsonString(body)
+		}
+	}
+	if typed, _ := r.Context().Value(typedKey{}).(string); typed != "" {
+		req.ws.Typed = typed
+	} else if !round && !isTitleTurn(req.Messages) {
+		req.ws.Typed = typedTurn(lastUserRaw(req.Messages))
 	}
 	// The worker guard's two facts for this turn (pkg workerguard.go): a
 	// release only when the user's own turn asks for one, and no bulk
@@ -517,7 +538,10 @@ func (b *brain) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	req.ws.MayPublish = req.ws.SentBy == "" && captaincode.AsksToPublish(lastUserRaw(req.Messages))
 	req.ws.DirtyBefore = checkoutDirty(req.ws.Dir)
 	if i := lastUserIndex(req.Messages); i >= 0 && !round && !isTitleTurn(req.Messages) {
-		key := promptKey(req.ws.Dir, req.Messages, i)
+		key := deliveryPromptKey
+		if key == "" {
+			key = promptKey(req.ws.Dir, req.Messages, i)
+		}
 		// OpenCode retries a request whose brain died. The new brain sees
 		// the same prompt after the same messages, and ends the turn
 		// instead of starting a second worker for it (pkg turns.go).

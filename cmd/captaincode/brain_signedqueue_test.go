@@ -23,7 +23,7 @@ func queueSigned(t *testing.T) (*brain, pres.Signed, string) {
 }
 
 // A verified signed prompt is written to the queue and finished when its
-// TUI takes it.
+// TUI submits it and the brain checks its grant.
 func TestSignedQueueKeepsAPromptUntilItsTUITakesIt(t *testing.T) {
 	b, p, dir := queueSigned(t)
 	pending := sqList("pending")
@@ -32,6 +32,10 @@ func TestSignedQueueKeepsAPromptUntilItsTUITakesIt(t *testing.T) {
 	assert.Equal(t, dir, pending[0].Dir)
 	items := b.inbox.take(dir, "")
 	require.Len(t, items, 1)
+	assert.Len(t, sqList("pending"), 1)
+	assert.Empty(t, sqList("done"))
+	_, _, grant := b.inbox.notePresenceTurn(dir, items[0].Text)
+	require.NotNil(t, grant)
 	assert.Empty(t, sqList("pending"))
 	done := sqList("done")
 	require.Len(t, done, 1)
@@ -53,7 +57,7 @@ func TestSignedQueueRunsAPromptNoTUITook(t *testing.T) {
 			Messages []struct{ Content string } `json:"messages"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &body))
-		_, sent, grant := b.inbox.notePresenceTurn(dir, body.Messages[len(body.Messages)-1].Content)
+		_, sent, grant := b.inbox.admitDelivery(dir, body.Messages[len(body.Messages)-1].Content, "", r.Context().Value(headlessDeliveryKey{}).(string))
 		assert.False(t, sent, "a typed turn, not a sent one")
 		assert.NotNil(t, grant, "the signed approval goes with it")
 		w.WriteHeader(200)
@@ -94,10 +98,13 @@ func TestSignedQueueSurvivesARestartAndADrop(t *testing.T) {
 	b2.loadSignedQueue()
 	items := b2.inbox.take(dir, "")
 	require.Len(t, items, 1, "restored after the restart")
-	assert.Equal(t, p.Text, items[0].Text)
+	body, id, ok := splitDelivery(items[0].Text)
+	require.True(t, ok)
+	assert.Equal(t, items[0].ID, id)
+	assert.Equal(t, p.Text, body)
 
 	b3, _, dir3 := queueSigned(t)
-	id := sqList("pending")[0].ID
+	id = sqList("pending")[0].ID
 	sqFinish(id, "dropped", "test")
 	assert.Empty(t, b3.inbox.take(dir3, ""), "a dropped prompt is not handed out")
 }
@@ -222,4 +229,59 @@ func TestSignedQueueRunsOneAtATimePerFolder(t *testing.T) {
 	close(release)
 	require.Eventually(t, func() bool { b.signedQueueStep(); return len(sqList("pending")) == 0 }, 5*time.Second, 50*time.Millisecond)
 	assert.Equal(t, "merge all branches", next(), "the next prompt runs once the first is done")
+}
+
+// A later approval for the same task belongs to its own delivery, even when
+// the older TUI submission is still sitting in memory.
+func TestSignedDeliverySelectsItsOwnGrantAndAcknowledgesOnce(t *testing.T) {
+	b, _, dir := queueSigned(t)
+	pending := sqList("pending")[0]
+	fresh := b.inbox.items[dir][0]
+	old := fresh
+	old.ID = "in_100_1"
+	grant := *fresh.Presence
+	grant.ID = "expired-fixture"
+	old.Presence = &grant
+	oldEntry := pending
+	oldEntry.ID, oldEntry.Grant = old.ID, grant.ID
+	require.NoError(t, sqWrite("pending", oldEntry))
+	b.inbox.items[dir] = []inboxItem{old, fresh}
+
+	items := b.inbox.take(dir, "session-a")
+	require.Len(t, items, 2)
+	require.Empty(t, sqList("done"))
+	wire := items[1].Text
+	_, _, approved := b.inbox.admitDelivery(dir, wire, "session-b", "")
+	require.Nil(t, approved)
+	_, _, approved = b.inbox.admitDelivery(dir, wire, "session-a", "")
+	require.NotNil(t, approved)
+	assert.Equal(t, fresh.Presence.ID, approved.ID)
+	require.Len(t, sqList("done"), 1)
+	assert.Equal(t, fresh.ID, sqList("done")[0].ID)
+
+	for _, text := range []string{wire, items[0].Text} {
+		why, _, approved := b.inbox.admitDelivery(dir, text, "session-a", "")
+		assert.Contains(t, why, "presence_refused")
+		assert.Nil(t, approved)
+	}
+	require.Len(t, sqList("failed"), 1)
+	assert.Equal(t, old.ID, sqList("failed")[0].ID)
+	require.Empty(t, sqList("pending"))
+}
+
+func TestSignedDeliveryRecoversWhenTUIClosesBeforeAdmission(t *testing.T) {
+	b, _, dir := queueSigned(t)
+	items := b.inbox.take(dir, "old-session")
+	require.Len(t, items, 1)
+	id := items[0].ID
+	_, ok := b.inbox.sqClaim(dir, id)
+	require.False(t, ok, "leave an active TUI alone")
+	b.inbox.polled[dir] = time.Now().Add(-2 * sqTUIWindow)
+	b.inbox.handed[dir][0].handedAt = time.Now().Add(-2 * sqHeadlessAfter)
+	it, ok := b.inbox.sqClaim(dir, id)
+	require.True(t, ok)
+	_, _, grant := b.inbox.admitDelivery(dir, items[0].Text, "old-session", "")
+	require.Nil(t, grant)
+	_, _, grant = b.inbox.admitDelivery(dir, it.Text, "", id)
+	require.NotNil(t, grant)
 }
