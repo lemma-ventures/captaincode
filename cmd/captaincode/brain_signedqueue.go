@@ -118,19 +118,34 @@ func sqList(state string) []sqEntry {
 	return out
 }
 
+// Claim the pending file by rename before publishing a terminal result. A
+// concurrent drop and TUI admission cannot both win. Even if the final
+// metadata write fails, startup cannot run the item a second time.
+func sqMovePending(state string, e sqEntry) bool {
+	dst := filepath.Join(sqRoot(), state)
+	if err := os.MkdirAll(dst, 0700); err != nil {
+		return false
+	}
+	name := e.ID + ".json"
+	if err := os.Rename(filepath.Join(sqRoot(), "pending", name), filepath.Join(dst, name)); err != nil {
+		return false
+	}
+	return sqWrite(state, e) == nil
+}
+
 // sqFinish moves a pending entry to done with how it ended. A missing
 // entry (an unsigned item, or one already finished) is no error.
-func sqFinish(id, how, result string) {
+func sqFinish(id, how, result string) bool {
 	e, ok := sqRead("pending", id)
 	if !ok {
-		return
+		return false
 	}
 	e.Done, e.DoneAt, e.Result = how, time.Now(), result
 	if summary, ok := linkSummaryForQueueEntry(e); ok {
 		e.Summary = &summary
 	}
-	if sqWrite("done", e) == nil {
-		_ = os.Remove(filepath.Join(sqRoot(), "pending", id+".json"))
+	if !sqMovePending("done", e) {
+		return false
 	}
 	// Done entries older than two weeks go.
 	if olds, _ := filepath.Glob(filepath.Join(sqRoot(), "done", "*.json")); len(olds) > 200 {
@@ -140,6 +155,7 @@ func sqFinish(id, how, result string) {
 			}
 		}
 	}
+	return true
 }
 
 // sqFail moves a pending entry to failed: it never ran, and done would hide
@@ -149,9 +165,7 @@ func sqFail(e sqEntry, reason string) {
 	if summary, ok := linkSummaryForQueueEntry(e); ok { // a hub prompt's browser stops waiting
 		e.Summary = &summary
 	}
-	if sqWrite("failed", e) == nil {
-		_ = os.Remove(filepath.Join(sqRoot(), "pending", e.ID+".json"))
-	}
+	sqMovePending("failed", e)
 }
 
 // sqGrantValid: the approval a queued prompt carries still stands, for
@@ -216,6 +230,17 @@ func (ib *inbox) sqClaim(dir, id string) (inboxItem, bool) {
 			it.handedAt = time.Now()
 			ib.handed[dir] = append(ib.handed[dir], it)
 			return it, true
+		}
+	}
+	// A TUI can disappear after polling but before returning its receipt.
+	// Retake that same pending delivery; its old callback cannot admit it.
+	if time.Since(ib.polled[dir]) >= sqTUIWindow {
+		for i, it := range ib.handed[dir] {
+			if it.ID == id && it.Presence != nil && it.toTUI && time.Since(it.handedAt) >= sqHeadlessAfter {
+				it.toTUI, it.handoffSession, it.handedAt = false, "", time.Now()
+				ib.handed[dir][i] = it
+				return it, true
+			}
 		}
 	}
 	return inboxItem{}, false
@@ -396,6 +421,9 @@ func (b *brain) runSignedQueued(e sqEntry, it inboxItem) {
 	ctx := b.life
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if it.Presence != nil {
+		ctx = context.WithValue(ctx, headlessDeliveryKey{}, it.ID)
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {

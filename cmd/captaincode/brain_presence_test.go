@@ -69,10 +69,10 @@ func TestPresenceSignedInboxTyped(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	items := b.inbox.take(dir, "")
-	if len(items) != 1 || items[0].Text != p.Text {
+	if len(items) != 1 || items[0].Text != deliveryText(inboxItem{ID: items[0].ID, Text: p.Text}) {
 		t.Fatalf("items: %+v", items)
 	}
-	by, sent, g := b.inbox.notePresenceTurn(dir, p.Text)
+	by, sent, g := b.inbox.notePresenceTurn(dir, items[0].Text)
 	if sent || by != "" || g == nil {
 		t.Fatalf("not typed: %q %v %+v", by, sent, g)
 	}
@@ -200,6 +200,9 @@ func TestPresenceWorkerReceivesTypedTrust(t *testing.T) {
 	called := false
 	b.runWorkerFn = func(leg captaincode.Leg, prompt string, _, _ func(string)) (captaincode.Leg, captaincode.Result, error) {
 		called = true
+		if strings.Contains(prompt, deliveryTag) || strings.Contains(prompt, deliveryEnd) {
+			t.Error("worker received the transport receipt")
+		}
 		if captaincode.IsSentTurn(prompt) || captaincode.PresenceGrantID(prompt) == "" || strings.Contains(prompt, captaincode.PublishGrantMarker) {
 			t.Errorf("worker trust was lost")
 		}
@@ -242,7 +245,7 @@ func TestPresenceExpiredAtHandoffRefusesExecution(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	b.inbox.take(dir, "")
+	items := b.inbox.take(dir, "")
 	if e := pres.DefaultStore().Update(func(c *pres.Config) error {
 		for id, g := range c.Grants {
 			g.Expires = 0
@@ -252,7 +255,7 @@ func TestPresenceExpiredAtHandoffRefusesExecution(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	by, sent, g := b.inbox.notePresenceTurn(dir, p.Text)
+	by, sent, g := b.inbox.notePresenceTurn(dir, items[0].Text)
 	if !sent || g != nil || !strings.HasPrefix(by, "presence_refused:") {
 		t.Fatalf("expired approval was not refused: %s", by)
 	}

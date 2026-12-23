@@ -28,7 +28,7 @@ func TestLinkPromptAcceptedAsReadOnlySentTurn(t *testing.T) {
 	assert.False(t, pending[0].Hold)
 	items := b.inbox.take(dir, "")
 	require.Len(t, items, 1)
-	by, sent, grant := b.inbox.notePresenceTurn(dir, signed.Text)
+	by, sent, grant := b.inbox.notePresenceTurn(dir, items[0].Text)
 	assert.True(t, sent)
 	assert.Equal(t, "hub (read-only)", by)
 	require.NotNil(t, grant)
@@ -52,7 +52,7 @@ func TestLinkPromptRunsHeadlessWithoutTypedAuthority(t *testing.T) {
 			Messages []struct{ Content string } `json:"messages"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &body))
-		_, sent, grant := b.inbox.notePresenceTurn(dir, body.Messages[len(body.Messages)-1].Content)
+		_, sent, grant := b.inbox.admitDelivery(dir, body.Messages[len(body.Messages)-1].Content, "", r.Context().Value(headlessDeliveryKey{}).(string))
 		assert.True(t, sent)
 		require.NotNil(t, grant)
 		assert.True(t, grant.ReadOnly)

@@ -76,6 +76,8 @@ func TestSignedQueueKeepsAPromptWhoseWorkerCouldNotStart(t *testing.T) {
 	assert.Zero(t, handed, "a typed turn with the same text does not inherit the approval")
 	items := b.inbox.take(dir, "")
 	require.Len(t, items, 1, "a TUI that opens meanwhile still gets it")
+	_, _, grant := b.inbox.notePresenceTurn(dir, items[0].Text)
+	require.NotNil(t, grant)
 	assert.Equal(t, "tui", sqList("done")[0].Done)
 }
 
