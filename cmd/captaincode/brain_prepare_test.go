@@ -108,8 +108,12 @@ func TestPreparePromptSetsProjectUpAndQueues(t *testing.T) {
 	}
 	// The prompt is queued in the project's own directory.
 	items := b.inbox.take(repo, "")
-	if len(items) != 1 || items[0].Text != p.Text {
+	if len(items) != 1 {
 		t.Fatalf("items: %+v", items)
+	}
+	task, receipt, marked := splitDelivery(items[0].Text)
+	if !marked || receipt != items[0].ID || task != p.Text {
+		t.Fatal("prepared repository did not receive its signed task and delivery ID")
 	}
 	if items[0].Presence == nil || items[0].Presence.Dir != repo {
 		t.Fatal("the queued prompt is not bound to the project directory")
